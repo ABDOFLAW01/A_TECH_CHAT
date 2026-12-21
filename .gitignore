@@ -1,0 +1,22 @@
+# Secrets and local configuration
+**/.env
+**/.env.*
+!**/.env.example
+
+# Local databases and uploaded user data
+*.sqlite
+*.sqlite-*
+*.db
+/server/uploads/
+
+# Dependencies and generated output
+**/node_modules/
+/web_app/dist/
+/chat_app/build/
+/chat_app/.dart_tool/
+/chat_app/coverage/
+
+# Local editor and OS files
+/.vscode/
+.DS_Store
+Thumbs.db
