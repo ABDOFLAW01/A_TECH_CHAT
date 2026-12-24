@@ -9,6 +9,10 @@ class ChatUser {
     required this.id,
     required this.name,
     required this.email,
+    this.avatarUrl,
+    this.about = '',
+    this.role = 'user',
+    this.emailVerified = false,
     this.isOnline = false,
     this.lastSeen,
   });
@@ -16,6 +20,10 @@ class ChatUser {
   final int id;
   final String name;
   final String email;
+  final String? avatarUrl;
+  final String about;
+  final String role;
+  final bool emailVerified;
   final bool isOnline;
   final String? lastSeen;
 
@@ -24,6 +32,10 @@ class ChatUser {
       id: json['id'] is int ? json['id'] as int : int.parse(json['id'].toString()),
       name: json['name']?.toString() ?? '',
       email: json['email']?.toString() ?? '',
+      avatarUrl: json['avatarUrl']?.toString() ?? json['avatar_url']?.toString(),
+      about: json['about']?.toString() ?? '',
+      role: json['role']?.toString() ?? 'user',
+      emailVerified: json['emailVerified'] == true || json['email_verified'] == 1,
       isOnline: json['isOnline'] == true || json['is_online'] == 1,
       lastSeen: json['lastSeen']?.toString() ?? json['last_seen']?.toString(),
     );
@@ -37,8 +49,13 @@ class ChatSummary {
     required this.createdBy,
     required this.memberCount,
     this.name,
+    this.peerId,
+    this.peerName,
+    this.peerAvatar,
+    this.peerIsOnline = false,
     this.lastText,
     this.lastTime,
+    this.unreadCount = 0,
   });
 
   final int id;
@@ -46,8 +63,20 @@ class ChatSummary {
   final int createdBy;
   final int memberCount;
   final String? name;
+  final int? peerId;
+  final String? peerName;
+  final String? peerAvatar;
+  final bool peerIsOnline;
   final String? lastText;
   final String? lastTime;
+  final int unreadCount;
+
+  String displayTitle(int? currentUserId) {
+    if (type == 'group') return (name?.isNotEmpty ?? false) ? name! : 'Group';
+    if (peerName != null && peerName!.isNotEmpty) return peerName!;
+    if (peerId != null && peerId != currentUserId) return 'User #$peerId';
+    return 'Chat #$id';
+  }
 
   factory ChatSummary.fromJson(Map<String, dynamic> json) {
     return ChatSummary(
@@ -60,8 +89,13 @@ class ChatSummary {
           ? json['member_count'] as int
           : int.tryParse(json['member_count']?.toString() ?? '') ?? 0,
       name: json['name']?.toString(),
-      lastText: json['last_text']?.toString(),
-      lastTime: json['last_time']?.toString(),
+      peerId: json['peer_id'] == null ? null : int.tryParse(json['peer_id'].toString()),
+      peerName: json['peer_name']?.toString(),
+      peerAvatar: json['peer_avatar']?.toString(),
+      peerIsOnline: json['peer_is_online'] == 1 || json['peer_is_online'] == true,
+      lastText: json['last_message']?.toString() ?? json['last_text']?.toString(),
+      lastTime: json['last_message_time']?.toString() ?? json['last_time']?.toString(),
+      unreadCount: int.tryParse(json['unread_count']?.toString() ?? '') ?? 0,
     );
   }
 }
@@ -79,6 +113,7 @@ class ChatMessage {
     this.fileType,
     this.replyTo,
     this.senderName,
+    this.isDeleted = false,
   });
 
   final int id;
@@ -92,6 +127,24 @@ class ChatMessage {
   final String? fileType;
   final int? replyTo;
   final String? senderName;
+  final bool isDeleted;
+
+  ChatMessage copyWith({String? status, bool? isDeleted, String? text}) {
+    return ChatMessage(
+      id: id,
+      chatId: chatId,
+      senderId: senderId,
+      status: status ?? this.status,
+      createdAt: createdAt,
+      text: text ?? this.text,
+      fileUrl: isDeleted == true ? null : fileUrl,
+      fileName: isDeleted == true ? null : fileName,
+      fileType: isDeleted == true ? null : fileType,
+      replyTo: replyTo,
+      senderName: senderName,
+      isDeleted: isDeleted ?? this.isDeleted,
+    );
+  }
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
     return ChatMessage(
@@ -108,6 +161,100 @@ class ChatMessage {
           ? null
           : int.tryParse(json['reply_to'].toString()),
       senderName: json['sender_name']?.toString(),
+      isDeleted: json['is_deleted'] == 1 || json['is_deleted'] == true,
+    );
+  }
+}
+
+class StatusItem {
+  StatusItem({
+    required this.id,
+    required this.userName,
+    required this.text,
+    required this.createdAt,
+    this.mediaUrl,
+    this.mediaType,
+    this.viewsCount = 0,
+  });
+
+  final int id;
+  final String userName;
+  final String text;
+  final String createdAt;
+  final String? mediaUrl;
+  final String? mediaType;
+  final int viewsCount;
+
+  factory StatusItem.fromJson(Map<String, dynamic> json) {
+    return StatusItem(
+      id: int.parse(json['id'].toString()),
+      userName: json['userName']?.toString() ?? '',
+      text: json['text']?.toString() ?? '',
+      createdAt: json['createdAt']?.toString() ?? '',
+      mediaUrl: json['mediaUrl']?.toString(),
+      mediaType: json['mediaType']?.toString(),
+      viewsCount: int.tryParse(json['viewsCount']?.toString() ?? '') ?? 0,
+    );
+  }
+}
+
+class CommunitySummary {
+  CommunitySummary({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.memberCount,
+    required this.chatCount,
+  });
+
+  final int id;
+  final String name;
+  final String description;
+  final int memberCount;
+  final int chatCount;
+
+  factory CommunitySummary.fromJson(Map<String, dynamic> json) {
+    return CommunitySummary(
+      id: int.parse(json['id'].toString()),
+      name: json['name']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+      memberCount: int.tryParse(json['memberCount']?.toString() ?? '') ?? 0,
+      chatCount: int.tryParse(json['chatCount']?.toString() ?? '') ?? 0,
+    );
+  }
+}
+
+class CallRecord {
+  CallRecord({
+    required this.id,
+    required this.chatId,
+    required this.chatName,
+    required this.type,
+    required this.direction,
+    required this.status,
+    required this.startedAt,
+    this.durationSeconds = 0,
+  });
+
+  final int id;
+  final int chatId;
+  final String chatName;
+  final String type;
+  final String direction;
+  final String status;
+  final String startedAt;
+  final int durationSeconds;
+
+  factory CallRecord.fromJson(Map<String, dynamic> json) {
+    return CallRecord(
+      id: int.parse(json['id'].toString()),
+      chatId: int.parse(json['chatId'].toString()),
+      chatName: json['chatName']?.toString() ?? 'Chat',
+      type: json['type']?.toString() ?? 'audio',
+      direction: json['direction']?.toString() ?? 'outgoing',
+      status: json['status']?.toString() ?? 'ringing',
+      startedAt: json['startedAt']?.toString() ?? '',
+      durationSeconds: int.tryParse(json['durationSeconds']?.toString() ?? '') ?? 0,
     );
   }
 }
@@ -174,21 +321,18 @@ class ApiService {
     );
   }
 
+  /// Registers a new account. The server sends a verification OTP email and
+  /// does NOT issue a session until [verifyOtp] succeeds.
   Future<void> register({
     required String name,
     required String email,
     required String password,
   }) async {
-    final response = await _dio.post('/api/auth/register', data: {
+    await _dio.post('/api/auth/register', data: {
       'name': name,
       'email': email,
       'password': password,
     });
-    await _saveToken(response.data['token'] as String);
-    currentUser = ChatUser.fromJson(
-      Map<String, dynamic>.from(response.data['user'] as Map),
-    );
-    connectSocket();
   }
 
   Future<void> login({
@@ -206,19 +350,17 @@ class ApiService {
     connectSocket();
   }
 
-  Future<void> requestOtp(String contact) async {
-    await _dio.post('/api/auth/otp/request', data: {'contact': contact});
+  Future<void> requestOtp(String email) async {
+    await _dio.post('/api/auth/otp/request', data: {'email': email});
   }
 
   Future<void> verifyOtp({
-    required String contact,
+    required String email,
     required String code,
-    required String name,
   }) async {
     final response = await _dio.post('/api/auth/otp/verify', data: {
-      'contact': contact,
+      'email': email,
       'code': code,
-      'name': name,
     });
     await _saveToken(response.data['token'] as String);
     currentUser = ChatUser.fromJson(
@@ -227,28 +369,11 @@ class ApiService {
     connectSocket();
   }
 
-  Future<void> registerDevice({
-    required String publicKey,
-    required String identityKey,
-  }) async {
+  /// Registers ONLY the device public key. Private keys never leave the device.
+  Future<void> registerDevice({required String publicKey}) async {
     await _dio.post('/api/devices/register', data: {
       'publicKey': publicKey,
-      'identityKey': identityKey,
       'deviceName': 'Flutter Device',
-    });
-  }
-
-  Future<void> queueEncryptedMessage({
-    required int recipientId,
-    required int chatId,
-    required String encryptedPayload,
-    required String nonce,
-  }) async {
-    await _dio.post('/api/messages/queue', data: {
-      'recipientId': recipientId,
-      'chatId': chatId,
-      'encryptedPayload': encryptedPayload,
-      'nonce': nonce,
     });
   }
 
@@ -264,24 +389,20 @@ class ApiService {
     final response = await _dio.get('/api/chats');
     final list = response.data['chats'] as List;
     return list
-        .map((item) =>
-            ChatSummary.fromJson(Map<String, dynamic>.from(item as Map)))
+        .map((item) => ChatSummary.fromJson(Map<String, dynamic>.from(item as Map)))
         .toList();
   }
 
   Future<List<ChatUser>> users({String search = ''}) async {
-    final response =
-        await _dio.get('/api/users', queryParameters: {'search': search});
+    final response = await _dio.get('/api/users', queryParameters: {'search': search});
     final list = response.data['users'] as List;
     return list
-        .map((item) =>
-            ChatUser.fromJson(Map<String, dynamic>.from(item as Map)))
+        .map((item) => ChatUser.fromJson(Map<String, dynamic>.from(item as Map)))
         .toList();
   }
 
   Future<ChatSummary> createDirectChat(int userId) async {
-    final response =
-        await _dio.post('/api/chats/direct', data: {'userId': userId});
+    final response = await _dio.post('/api/chats/direct', data: {'userId': userId});
     return ChatSummary.fromJson(
       Map<String, dynamic>.from(response.data['chat'] as Map),
     );
@@ -304,8 +425,7 @@ class ApiService {
     final response = await _dio.get('/api/chats/$chatId/messages');
     final list = response.data['messages'] as List;
     return list
-        .map((item) =>
-            ChatMessage.fromJson(Map<String, dynamic>.from(item as Map)))
+        .map((item) => ChatMessage.fromJson(Map<String, dynamic>.from(item as Map)))
         .toList();
   }
 
@@ -314,8 +434,7 @@ class ApiService {
     required String text,
     int? replyTo,
   }) async {
-    final response =
-        await _dio.post('/api/chats/$chatId/messages', data: {
+    final response = await _dio.post('/api/chats/$chatId/messages', data: {
       'text': text,
       'replyTo': replyTo,
     });
@@ -341,12 +460,43 @@ class ApiService {
       'text': text ?? '',
       'replyTo': replyTo?.toString() ?? '',
     });
-    final response =
-        await _dio.post('/api/chats/$chatId/upload', data: formData);
+    final response = await _dio.post('/api/chats/$chatId/upload', data: formData);
     return ChatMessage.fromJson(
       Map<String, dynamic>.from(response.data['message'] as Map),
     );
   }
 
-  String resolveUrl(String path) => '$_baseUrl$path';
+  Future<List<StatusItem>> fetchStatuses() async {
+    final response = await _dio.get('/api/statuses');
+    final list = response.data['statuses'] as List;
+    return list
+        .map((item) => StatusItem.fromJson(Map<String, dynamic>.from(item as Map)))
+        .toList();
+  }
+
+  Future<List<CommunitySummary>> fetchCommunities() async {
+    final response = await _dio.get('/api/communities');
+    final list = response.data['communities'] as List;
+    return list
+        .map((item) => CommunitySummary.fromJson(Map<String, dynamic>.from(item as Map)))
+        .toList();
+  }
+
+  Future<List<CallRecord>> fetchCalls() async {
+    final response = await _dio.get('/api/calls');
+    final list = response.data['calls'] as List;
+    return list
+        .map((item) => CallRecord.fromJson(Map<String, dynamic>.from(item as Map)))
+        .toList();
+  }
+
+  Future<CallRecord> logCall({required int chatId, required String type}) async {
+    final response = await _dio.post('/api/calls', data: {'chatId': chatId, 'type': type});
+    return CallRecord.fromJson(Map<String, dynamic>.from(response.data['call'] as Map));
+  }
+
+  String resolveUrl(String path) {
+    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    return '$_baseUrl$path';
+  }
 }

@@ -6,7 +6,7 @@ const { FOUNDER_EMAIL } = require('./roles');
 async function setupAdmin() {
   const email = String(process.argv[2] || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new Error('Usage: npm run admin:setup -- abdoflaw01@gmail.com');
+    throw new Error(`Usage: npm run admin:setup -- ${FOUNDER_EMAIL}`);
   }
   if (email !== FOUNDER_EMAIL) {
     throw new Error('Founder access is reserved for the configured founder account.');

@@ -1,4 +1,6 @@
-const FOUNDER_EMAIL = 'abdoflaw01@gmail.com';
+const { founderEmail } = require('./config');
+
+const FOUNDER_EMAIL = founderEmail;
 
 const ROLES = Object.freeze({
   user: { level: 0, label: 'عضو' },

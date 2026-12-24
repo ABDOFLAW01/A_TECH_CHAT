@@ -1,31 +1,57 @@
 import 'dart:convert';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+/// Stores the device's X25519 private key strictly on-device using
+/// [FlutterSecureStorage]. Only the public key is ever returned for upload.
 class E2eeService {
   E2eeService._();
 
   static final E2eeService instance = E2eeService._();
+  static const _privateKeyStorageKey = 'device_x25519_private_key';
+  static const _publicKeyStorageKey = 'device_x25519_public_key';
+  static const _storage = FlutterSecureStorage();
+
   final X25519 _x25519 = X25519();
   final AesGcm _aes = AesGcm.with256bits();
 
   SimpleKeyPair? _keyPair;
 
-  Future<({String publicKey, String identityKey})> createDeviceKeys() async {
-    _keyPair = await _x25519.newKeyPair();
-    final publicKey = await _keyPair!.extractPublicKey();
-    final privateKey = await _keyPair!.extractPrivateKeyBytes();
-    return (
-      publicKey: base64Encode(publicKey.bytes),
-      identityKey: base64Encode(privateKey),
-    );
+  /// Loads an existing device key pair from secure storage or creates one.
+  /// Returns ONLY the base64-encoded public key. The private key never leaves
+  /// this device.
+  Future<String> ensureDevicePublicKey() async {
+    final storedPrivate = await _storage.read(key: _privateKeyStorageKey);
+    final storedPublic = await _storage.read(key: _publicKeyStorageKey);
+    if (storedPrivate != null && storedPublic != null) {
+      final privateBytes = base64Decode(storedPrivate);
+      final publicBytes = base64Decode(storedPublic);
+      _keyPair = SimpleKeyPairData(
+        privateBytes,
+        publicKey: SimplePublicKey(publicBytes, type: KeyPairType.x25519),
+        type: KeyPairType.x25519,
+      );
+      return storedPublic;
+    }
+
+    final generated = await _x25519.newKeyPair();
+    final publicKey = await generated.extractPublicKey();
+    final privateBytes = await generated.extractPrivateKeyBytes();
+    final publicBase64 = base64Encode(publicKey.bytes);
+    final privateBase64 = base64Encode(privateBytes);
+
+    await _storage.write(key: _privateKeyStorageKey, value: privateBase64);
+    await _storage.write(key: _publicKeyStorageKey, value: publicBase64);
+    _keyPair = generated;
+    return publicBase64;
   }
 
   Future<String> encryptForPublicKey({
     required String plaintext,
     required String remotePublicKey,
   }) async {
-    if (_keyPair == null) await createDeviceKeys();
+    if (_keyPair == null) await ensureDevicePublicKey();
     final remote = SimplePublicKey(
       base64Decode(remotePublicKey),
       type: KeyPairType.x25519,
@@ -50,9 +76,7 @@ class E2eeService {
     required String encryptedJson,
     required String remotePublicKey,
   }) async {
-    if (_keyPair == null) {
-      throw StateError('Device keys are not initialized');
-    }
+    if (_keyPair == null) await ensureDevicePublicKey();
     final payload = jsonDecode(encryptedJson) as Map<String, dynamic>;
     final nonce = base64Decode(payload['nonce'] as String);
     final ciphertext = base64Decode(payload['ciphertext'] as String);

@@ -1,6 +1,6 @@
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'screens/whatsapp_shell.dart';
 import 'services/api_service.dart';
@@ -61,8 +61,7 @@ class _AppGateState extends State<AppGate> {
   }
 
   void _authChanged() {
-    setState(() =>
-        _authenticated = ApiService.instance.token != null);
+    setState(() => _authenticated = ApiService.instance.token != null);
   }
 
   @override
@@ -70,86 +69,116 @@ class _AppGateState extends State<AppGate> {
     if (_loading) {
       return const Scaffold(
         body: Center(
-          child: CircularProgressIndicator(
-            color: WhatsAppColors.greenTeal,
-          ),
+          child: CircularProgressIndicator(color: WhatsAppColors.greenTeal),
         ),
       );
     }
     return _authenticated
         ? WhatsAppShell(onLogout: _authChanged)
-        : OtpAuthScreen(onAuthenticated: _authChanged);
+        : AuthScreen(onAuthenticated: _authChanged);
   }
 }
 
-class OtpAuthScreen extends StatefulWidget {
-  const OtpAuthScreen({super.key, required this.onAuthenticated});
+enum _AuthMode { login, register, verify }
+
+class AuthScreen extends StatefulWidget {
+  const AuthScreen({super.key, required this.onAuthenticated});
 
   final VoidCallback onAuthenticated;
 
   @override
-  State<OtpAuthScreen> createState() => _OtpAuthScreenState();
+  State<AuthScreen> createState() => _AuthScreenState();
 }
 
-class _OtpAuthScreenState extends State<OtpAuthScreen> {
-  final _contactController = TextEditingController();
+class _AuthScreenState extends State<AuthScreen> {
   final _nameController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
   final _otpController = TextEditingController();
-  bool _otpSent = false;
+  _AuthMode _mode = _AuthMode.login;
   bool _loading = false;
   String? _error;
 
-  Future<void> _requestOtp() async {
-    final contact = _contactController.text.trim();
-    if (contact.isEmpty) {
-      setState(() => _error = 'Enter phone number or email');
+  String _extractError(DioException error, String fallback) {
+    final data = error.response?.data;
+    if (data is Map && data['error'] != null) return data['error'].toString();
+    return fallback;
+  }
+
+  Future<void> _registerDevicePublicKey() async {
+    try {
+      final publicKey = await E2eeService.instance.ensureDevicePublicKey();
+      await ApiService.instance.registerDevice(publicKey: publicKey);
+    } catch (_) {
+      // Non-fatal: device registration can retry on next launch.
+    }
+  }
+
+  Future<void> _submit() async {
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    final name = _nameController.text.trim();
+    final code = _otpController.text.trim();
+
+    if (_mode != _AuthMode.verify && email.isEmpty) {
+      setState(() => _error = 'Enter your email address');
       return;
     }
+    if (_mode == _AuthMode.register && name.length < 2) {
+      setState(() => _error = 'Enter your name (at least 2 characters)');
+      return;
+    }
+    if (_mode == _AuthMode.register && password.length < 10) {
+      setState(() => _error = 'Password must be at least 10 characters');
+      return;
+    }
+
     setState(() {
       _loading = true;
       _error = null;
     });
+
     try {
-      await ApiService.instance.requestOtp(contact);
-      setState(() => _otpSent = true);
+      if (_mode == _AuthMode.login) {
+        await ApiService.instance.login(email: email, password: password);
+        await _registerDevicePublicKey();
+        widget.onAuthenticated();
+      } else if (_mode == _AuthMode.register) {
+        await ApiService.instance.register(
+          name: name,
+          email: email,
+          password: password,
+        );
+        setState(() => _mode = _AuthMode.verify);
+      } else {
+        await ApiService.instance.verifyOtp(email: email, code: code);
+        await _registerDevicePublicKey();
+        widget.onAuthenticated();
+      }
     } on DioException catch (error) {
-      final data = error.response?.data;
-      setState(() => _error = data is Map
-          ? data['error']?.toString()
-          : 'Could not connect to server');
+      setState(() => _error = _extractError(error, 'Could not connect to server'));
     } catch (_) {
-      setState(() => _error = 'Could not connect to server');
+      setState(() => _error = 'Request failed. Please try again.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  Future<void> _verifyOtp() async {
+  Future<void> _resendCode() async {
+    final email = _emailController.text.trim();
+    if (email.isEmpty) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      await ApiService.instance.verifyOtp(
-        contact: _contactController.text.trim(),
-        code: _otpController.text.trim(),
-        name: _nameController.text.trim().isEmpty
-            ? 'WhatsApp User'
-            : _nameController.text.trim(),
-      );
-      final keys = await E2eeService.instance.createDeviceKeys();
-      await ApiService.instance.registerDevice(
-        publicKey: keys.publicKey,
-        identityKey: keys.identityKey,
-      );
-      widget.onAuthenticated();
+      await ApiService.instance.requestOtp(email);
+      setState(() {
+        _mode = _AuthMode.verify;
+        _error = 'A new verification code was sent to your email.';
+      });
     } on DioException catch (error) {
-      final data = error.response?.data;
-      setState(() => _error = data is Map
-          ? data['error']?.toString()
-          : 'Verification failed');
-    } catch (_) {
-      setState(() => _error = 'Verification failed');
+      setState(() => _error = _extractError(error, 'Could not resend code'));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -157,20 +186,27 @@ class _OtpAuthScreenState extends State<OtpAuthScreen> {
 
   @override
   void dispose() {
-    _contactController.dispose();
     _nameController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
     _otpController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final title = _mode == _AuthMode.verify
+        ? 'Verify email'
+        : _mode == _AuthMode.register
+            ? 'Create account'
+            : 'Sign in';
+
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
         backgroundColor: Colors.white,
         foregroundColor: WhatsAppColors.greenDark,
-        title: const Text('Verify your number'),
+        title: Text(title),
         elevation: 0,
       ),
       body: Center(
@@ -182,7 +218,7 @@ class _OtpAuthScreenState extends State<OtpAuthScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Container(
-                  height: 190,
+                  height: 170,
                   decoration: BoxDecoration(
                     color: Colors.black,
                     borderRadius: BorderRadius.circular(20),
@@ -195,32 +231,42 @@ class _OtpAuthScreenState extends State<OtpAuthScreen> {
                 ),
                 const SizedBox(height: 18),
                 Text(
-                  _otpSent
-                      ? 'Enter the 6-digit code'
-                      : 'Phone number or email',
+                  _mode == _AuthMode.verify
+                      ? 'Enter the 6-digit code sent to ${_emailController.text.trim()}'
+                      : 'Sign in with your email and password',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
                 ),
                 const SizedBox(height: 20),
-                if (!_otpSent) ...[
+                if (_mode != _AuthMode.verify) ...[
+                  if (_mode == _AuthMode.register) ...[
+                    TextField(
+                      controller: _nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Name',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   TextField(
-                    controller: _nameController,
+                    controller: _emailController,
+                    keyboardType: TextInputType.emailAddress,
                     decoration: const InputDecoration(
-                      labelText: 'Name',
+                      labelText: 'Email',
+                      hintText: 'name@example.com',
                       border: OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
-                    controller: _contactController,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: const InputDecoration(
-                      labelText: 'Phone number or email',
-                      hintText: '+201000000000',
-                      border: OutlineInputBorder(),
+                    controller: _passwordController,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      labelText: _mode == _AuthMode.register
+                          ? 'Password (min 10 chars)'
+                          : 'Password',
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                 ] else
@@ -249,9 +295,7 @@ class _OtpAuthScreenState extends State<OtpAuthScreen> {
                 ],
                 const SizedBox(height: 20),
                 FilledButton(
-                  onPressed: _loading
-                      ? null
-                      : (_otpSent ? _verifyOtp : _requestOtp),
+                  onPressed: _loading ? null : _submit,
                   style: FilledButton.styleFrom(
                     backgroundColor: WhatsAppColors.greenTeal,
                     minimumSize: const Size.fromHeight(48),
@@ -265,15 +309,39 @@ class _OtpAuthScreenState extends State<OtpAuthScreen> {
                             color: Colors.white,
                           ),
                         )
-                      : Text(_otpSent ? 'Verify' : 'Send code'),
+                      : Text(title),
                 ),
-                if (_otpSent)
+                if (_mode == _AuthMode.verify) ...[
+                  TextButton(
+                    onPressed: _loading ? null : _resendCode,
+                    child: const Text('Resend code'),
+                  ),
                   TextButton(
                     onPressed: _loading
                         ? null
-                        : () => setState(() => _otpSent = false),
-                    child: const Text('Change number or email'),
+                        : () => setState(() => _mode = _AuthMode.login),
+                    child: const Text('Back to sign in'),
                   ),
+                ] else ...[
+                  TextButton(
+                    onPressed: _loading
+                        ? null
+                        : () => setState(() {
+                              _error = null;
+                              _mode = _mode == _AuthMode.login
+                                  ? _AuthMode.register
+                                  : _AuthMode.login;
+                            }),
+                    child: Text(_mode == _AuthMode.login
+                        ? 'Create a new account'
+                        : 'Already have an account? Sign in'),
+                  ),
+                  if (_mode == _AuthMode.login)
+                    TextButton(
+                      onPressed: _loading ? null : _resendCode,
+                      child: const Text('Unverified email? Send verification code'),
+                    ),
+                ],
               ],
             ),
           ),

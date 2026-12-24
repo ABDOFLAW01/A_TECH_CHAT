@@ -1,7 +1,9 @@
 const path = require('path');
 const sqlite3 = require('sqlite3').verbose();
 
-const dbPath = path.join(__dirname, '..', 'chat.sqlite');
+const dbPath = process.env.SQLITE_DB_PATH
+  ? path.resolve(process.env.SQLITE_DB_PATH)
+  : path.join(__dirname, '..', 'chat.sqlite');
 const db = new sqlite3.Database(dbPath);
 
 db.serialize(() => {
@@ -56,6 +58,7 @@ db.serialize(() => {
     created_at TEXT NOT NULL,
     delivered_at TEXT,
     seen_at TEXT,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY(chat_id) REFERENCES chats(id) ON DELETE CASCADE,
     FOREIGN KEY(sender_id) REFERENCES users(id),
     FOREIGN KEY(reply_to) REFERENCES messages(id)
@@ -123,10 +126,56 @@ db.serialize(() => {
     caller_id INTEGER NOT NULL,
     type TEXT NOT NULL CHECK(type IN ('audio','video')),
     status TEXT NOT NULL DEFAULT 'ringing',
+    duration_seconds INTEGER NOT NULL DEFAULT 0,
     started_at TEXT NOT NULL,
     ended_at TEXT,
     FOREIGN KEY(chat_id) REFERENCES chats(id),
     FOREIGN KEY(caller_id) REFERENCES users(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS statuses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    media_url TEXT,
+    media_type TEXT,
+    background_color TEXT NOT NULL DEFAULT '#075e54',
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_statuses_expires ON statuses(expires_at DESC)`);
+  db.run(`CREATE TABLE IF NOT EXISTS status_views (
+    status_id INTEGER NOT NULL,
+    viewer_id INTEGER NOT NULL,
+    viewed_at TEXT NOT NULL,
+    PRIMARY KEY(status_id, viewer_id),
+    FOREIGN KEY(status_id) REFERENCES statuses(id) ON DELETE CASCADE,
+    FOREIGN KEY(viewer_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS communities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    avatar_url TEXT,
+    created_by INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(created_by) REFERENCES users(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS community_members (
+    community_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('admin','member')),
+    joined_at TEXT NOT NULL,
+    PRIMARY KEY(community_id, user_id),
+    FOREIGN KEY(community_id) REFERENCES communities(id) ON DELETE CASCADE,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS community_chats (
+    community_id INTEGER NOT NULL,
+    chat_id INTEGER NOT NULL,
+    PRIMARY KEY(community_id, chat_id),
+    FOREIGN KEY(community_id) REFERENCES communities(id) ON DELETE CASCADE,
+    FOREIGN KEY(chat_id) REFERENCES chats(id) ON DELETE CASCADE
   )`);
   db.run(`CREATE TABLE IF NOT EXISTS admin_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -197,14 +246,18 @@ function run(sql, params = []) {
 
 function get(sql, params = []) {
   return new Promise((resolve, reject) => {
-    db.get(sql, params, (error, row) => error ? reject(error) : resolve(row));
+    db.get(sql, params, (error, row) => (error ? reject(error) : resolve(row)));
   });
 }
 
 function all(sql, params = []) {
   return new Promise((resolve, reject) => {
-    db.all(sql, params, (error, rows) => error ? reject(error) : resolve(rows));
+    db.all(sql, params, (error, rows) => (error ? reject(error) : resolve(rows)));
   });
+}
+
+function escapeSqlLiteral(value) {
+  return String(value || '').replace(/'/g, "''");
 }
 
 async function migrateDirectChats() {
@@ -323,6 +376,7 @@ async function migrate() {
       await run(`ALTER TABLE users ADD COLUMN ${name} ${definition}`);
     }
   }
+
   const chatColumns = await all('PRAGMA table_info(chats)');
   if (!chatColumns.some((column) => column.name === 'direct_key')) {
     await run('ALTER TABLE chats ADD COLUMN direct_key TEXT');
@@ -336,31 +390,46 @@ async function migrate() {
     BEFORE UPDATE OF direct_key ON chats
     WHEN NEW.type='direct' AND (NEW.direct_key IS NULL OR trim(NEW.direct_key)='')
     BEGIN SELECT RAISE(ABORT, 'direct chats require direct_key'); END`);
+
   const messageColumns = await all('PRAGMA table_info(messages)');
   if (!messageColumns.some((column) => column.name === 'is_deleted')) {
     await run('ALTER TABLE messages ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0');
   }
+
+  const callColumns = await all('PRAGMA table_info(calls)');
+  if (!callColumns.some((column) => column.name === 'duration_seconds')) {
+    await run('ALTER TABLE calls ADD COLUMN duration_seconds INTEGER NOT NULL DEFAULT 0');
+  }
+
+  // Scrub any previously stored identity_key (private key) values from devices table
+  await run('UPDATE devices SET identity_key=NULL WHERE identity_key IS NOT NULL');
+
   const { FOUNDER_EMAIL } = require('./roles');
+  const escapedFounder = escapeSqlLiteral(FOUNDER_EMAIL);
+  await run('DROP TRIGGER IF EXISTS users_role_insert_guard');
+  await run('DROP TRIGGER IF EXISTS users_role_update_guard');
+
   await run(
     "UPDATE users SET role=CASE WHEN lower(email)=? THEN 'founder' ELSE 'administrative_assistant' END WHERE role='admin'",
     [FOUNDER_EMAIL],
   );
   await run("UPDATE users SET role='founder' WHERE lower(email)=?", [FOUNDER_EMAIL]);
-  await run(`CREATE TRIGGER IF NOT EXISTS users_role_insert_guard
+
+  await run(`CREATE TRIGGER users_role_insert_guard
     BEFORE INSERT ON users
     WHEN NEW.role NOT IN ('user','moderator','senior_moderator','supervisor',
       'head_of_moderation','administrative_assistant','arena_leader',
       'founder_assistant','founder')
-      OR (NEW.role='founder' AND lower(NEW.email)!='abdoflaw01@gmail.com')
-      OR (lower(NEW.email)='abdoflaw01@gmail.com' AND NEW.role!='founder')
+      OR (NEW.role='founder' AND lower(NEW.email)!='${escapedFounder}')
+      OR (lower(NEW.email)='${escapedFounder}' AND NEW.role!='founder')
     BEGIN SELECT RAISE(ABORT, 'invalid or reserved role'); END`);
-  await run(`CREATE TRIGGER IF NOT EXISTS users_role_update_guard
+  await run(`CREATE TRIGGER users_role_update_guard
     BEFORE UPDATE OF role,email ON users
     WHEN NEW.role NOT IN ('user','moderator','senior_moderator','supervisor',
       'head_of_moderation','administrative_assistant','arena_leader',
       'founder_assistant','founder')
-      OR (NEW.role='founder' AND lower(NEW.email)!='abdoflaw01@gmail.com')
-      OR (lower(NEW.email)='abdoflaw01@gmail.com' AND NEW.role!='founder')
+      OR (NEW.role='founder' AND lower(NEW.email)!='${escapedFounder}')
+      OR (lower(NEW.email)='${escapedFounder}' AND NEW.role!='founder')
     BEGIN SELECT RAISE(ABORT, 'invalid or reserved role'); END`);
 }
 
