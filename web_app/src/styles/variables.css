@@ -1,0 +1,418 @@
+/**
+ * CSS Variables للتطبيق - WhatsApp-Inspired Design
+ * 
+ * This file contains all design tokens for the A_TECH_CHAT application.
+ * Based on WhatsApp Web's design language with custom values to maintain independence.
+ * 
+ * Features:
+ * - Dark theme color palette
+ * - Consistent spacing system
+ * - Component sizes and dimensions
+ * - Animation and transition timing
+ * - Z-index management
+ * - RTL and Arabic text support
+ */
+
+:root {
+  /* ============================================
+     COLORS - Dark Theme Palette
+     Validates: Requirement 2.1
+     ============================================ */
+  
+  /* Background Colors */
+  --bg-primary: #111b21;        /* Main app background */
+  --bg-secondary: #202c33;      /* Header, sidebar header, chat items */
+  --bg-chat: #0b141a;           /* Message area background */
+  --bg-bubble-outgoing: #005c4b; /* User's sent messages (green) */
+  --bg-bubble-incoming: #202c33; /* Received messages (gray) */
+  --bg-hover: #2a3942;          /* Hover state for interactive elements */
+  --bg-active: #2a3942;         /* Active/selected state */
+  --bg-context-menu: #233138;   /* Context menu and dropdown background */
+  --bg-modal: rgba(0, 0, 0, 0.6); /* Modal overlay background */
+  
+  /* Text Colors */
+  --color-text-primary: #e9edef;   /* Main text color */
+  --color-text-secondary: #8696a0; /* Secondary text, timestamps, placeholders */
+  --color-text-tertiary: #667781;  /* Disabled or less important text */
+  --color-text-on-accent: #ffffff; /* Text on accent-colored backgrounds */
+  
+  /* Accent Colors */
+  --color-accent: #00a884;         /* Primary brand color (green) */
+  --color-accent-hover: #06cf9c;   /* Accent hover state (5-8% lighter) */
+  --color-accent-light: rgba(0, 168, 132, 0.1); /* Subtle accent tint */
+  
+  /* Status Colors */
+  --color-status-online: #00a884;      /* Online status indicator */
+  --color-status-checkmark-sent: #8696a0; /* Single gray checkmark */
+  --color-status-checkmark-read: #53bdeb; /* Double blue checkmarks */
+  --color-unread-badge: #25d366;       /* Unread message count badge */
+  
+  /* Border and Divider Colors */
+  --color-border: #2a3942;         /* General borders and dividers */
+  --color-border-light: #374047;   /* Lighter border variant */
+  --color-divider: rgba(134, 150, 160, 0.15); /* Subtle dividers */
+  
+  /* Icon Colors */
+  --color-icon-primary: #aebac1;   /* Default icon color */
+  --color-icon-secondary: #8696a0; /* Secondary icon color */
+  --color-icon-hover: #d9dee2;     /* Icon hover state */
+  
+  /* Semantic Colors */
+  --color-error: #ea3838;          /* Error states and destructive actions */
+  --color-warning: #f39c12;        /* Warning states */
+  --color-success: #25d366;        /* Success states */
+  --color-info: #53bdeb;           /* Informational states */
+  
+  
+  /* ============================================
+     SPACING SYSTEM
+     Consistent spacing scale for padding, margins, and gaps
+     Validates: Requirements 1.1, 1.2
+     ============================================ */
+  
+  --spacing-xs: 4px;    /* Extra small - tight spacing */
+  --spacing-sm: 8px;    /* Small - compact spacing */
+  --spacing-md: 16px;   /* Medium - standard spacing */
+  --spacing-lg: 24px;   /* Large - generous spacing */
+  --spacing-xl: 32px;   /* Extra large - section spacing */
+  --spacing-xxl: 48px;  /* Extra extra large - major sections */
+  
+  /* Component-specific spacing */
+  --padding-bubble: 6px 12px;      /* Message bubble internal padding */
+  --padding-chat-item: 12px 16px;  /* Chat list item padding */
+  --padding-input: 10px 16px;      /* Input field padding */
+  
+  
+  /* ============================================
+     SIZES AND DIMENSIONS
+     Layout dimensions and component sizes
+     Validates: Requirements 1.1, 1.4, 1.5, 3.4, 4.3, 8.2
+     ============================================ */
+  
+  /* Layout Dimensions */
+  --header-height: 60px;           /* App header height */
+  --sidebar-width: 420px;          /* Chat sidebar fixed width */
+  --details-panel-width: 420px;    /* Details panel width */
+  --max-container-width: 1600px;   /* Maximum app width (centered) */
+  --input-bar-min-height: 62px;    /* Message input bar minimum height */
+  --input-bar-max-height: 200px;   /* Message input bar when expanded */
+  
+  /* Avatar Sizes */
+  --avatar-xs: 32px;   /* Extra small avatar (typing indicator, etc.) */
+  --avatar-sm: 40px;   /* Small avatar (chat list, messages) */
+  --avatar-md: 60px;   /* Medium avatar (chat header) */
+  --avatar-lg: 200px;  /* Large avatar (details panel) */
+  
+  /* Icon Sizes */
+  --icon-xs: 16px;     /* Extra small icons */
+  --icon-sm: 20px;     /* Small icons */
+  --icon-md: 24px;     /* Medium icons (default) */
+  --icon-lg: 32px;     /* Large icons */
+  
+  /* Button Sizes */
+  --button-sm: 32px;   /* Small button */
+  --button-md: 40px;   /* Medium button */
+  --button-lg: 48px;   /* Large button */
+  
+  /* Touch Target Minimum (Mobile Accessibility) */
+  --touch-target-min: 44px; /* Minimum touch target size for mobile */
+  
+  /* Message Bubble */
+  --bubble-max-width: 65%;         /* Maximum width of message bubble */
+  --bubble-tail-size: 8px;         /* Size of message bubble tail */
+  
+  /* Scrollbar */
+  --scrollbar-width: 6px;          /* Custom scrollbar width */
+  --scrollbar-width-hover: 8px;    /* Scrollbar width on hover */
+  
+  
+  /* ============================================
+     BORDER RADIUS
+     Rounded corners for various components
+     Validates: Requirement 5.5
+     ============================================ */
+  
+  --border-radius-sm: 4px;    /* Small radius - buttons, inputs */
+  --border-radius-md: 8px;    /* Medium radius - message bubbles, cards */
+  --border-radius-lg: 12px;   /* Large radius - modals, panels */
+  --border-radius-xl: 16px;   /* Extra large radius */
+  --border-radius-full: 50%;  /* Full circle - avatars, round buttons */
+  
+  /* Message Bubble Specific Radii */
+  --bubble-radius-top-left: 8px;
+  --bubble-radius-top-right: 8px;
+  --bubble-radius-bottom-left: 8px;
+  --bubble-radius-bottom-right: 8px;
+  
+  
+  /* ============================================
+     TYPOGRAPHY
+     Font sizes, weights, and line heights
+     ============================================ */
+  
+  /* Font Families */
+  --font-primary: 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-arabic: 'Segoe UI', 'Tahoma', 'Arial', sans-serif;
+  --font-monospace: 'Consolas', 'Courier New', monospace;
+  
+  /* Font Sizes */
+  --font-size-xs: 11px;    /* Extra small - timestamps, captions */
+  --font-size-sm: 13px;    /* Small - secondary text */
+  --font-size-md: 14px;    /* Medium - body text (default) */
+  --font-size-lg: 16px;    /* Large - headings, emphasis */
+  --font-size-xl: 19px;    /* Extra large - main headings */
+  --font-size-xxl: 24px;   /* Extra extra large - hero text */
+  
+  /* Font Weights */
+  --font-weight-normal: 400;   /* Regular text */
+  --font-weight-medium: 500;   /* Medium emphasis */
+  --font-weight-semibold: 600; /* Strong emphasis */
+  --font-weight-bold: 700;     /* Bold text */
+  
+  /* Line Heights */
+  --line-height-tight: 1.2;    /* Tight line height for headings */
+  --line-height-normal: 1.4;   /* Normal line height for body */
+  --line-height-relaxed: 1.6;  /* Relaxed line height for reading */
+  
+  
+  /* ============================================
+     TRANSITIONS AND ANIMATIONS
+     Timing functions for smooth interactions
+     Validates: Requirements 2.3, 9.1, 9.2, 9.3
+     ============================================ */
+  
+  /* Duration */
+  --transition-fast: 120ms;      /* Fast transitions - hover effects */
+  --transition-normal: 200ms;    /* Normal transitions - most UI changes */
+  --transition-slow: 300ms;      /* Slow transitions - panel slides */
+  
+  /* Timing Functions */
+  --ease-default: ease;                              /* Standard easing */
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);     /* Material Design easing */
+  --ease-out: cubic-bezier(0.0, 0, 0.2, 1);        /* Deceleration curve */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);           /* Acceleration curve */
+  --ease-bounce: cubic-bezier(0.68, -0.55, 0.265, 1.55); /* Bounce effect */
+  
+  /* Combined Transitions (for convenience) */
+  --transition-hover: all var(--transition-fast) var(--ease-default);
+  --transition-slide: transform var(--transition-slow) var(--ease-in-out);
+  --transition-fade: opacity var(--transition-normal) var(--ease-default);
+  --transition-scale: transform var(--transition-fast) var(--ease-in-out);
+  
+  /* Animation Delays */
+  --animation-delay-short: 50ms;
+  --animation-delay-medium: 100ms;
+  --animation-delay-long: 200ms;
+  
+  
+  /* ============================================
+     SHADOWS
+     Box shadows for depth and elevation
+     Validates: Requirement 2.1
+     ============================================ */
+  
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.2);           /* Subtle shadow */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);           /* Small shadow */
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.4);           /* Medium shadow - cards */
+  --shadow-lg: 0 4px 16px rgba(0, 0, 0, 0.5);          /* Large shadow - modals */
+  --shadow-xl: 0 8px 32px rgba(0, 0, 0, 0.6);          /* Extra large shadow */
+  
+  /* Component-specific shadows */
+  --shadow-header: 0 2px 4px rgba(0, 0, 0, 0.3);       /* Header bottom shadow */
+  --shadow-bubble: 0 1px 1px rgba(0, 0, 0, 0.15);      /* Message bubble shadow */
+  --shadow-menu: 0 4px 12px rgba(0, 0, 0, 0.5);        /* Context menu shadow */
+  --shadow-panel: -2px 0 8px rgba(0, 0, 0, 0.3);       /* Details panel shadow */
+  
+  
+  /* ============================================
+     Z-INDEX LAYERS
+     Stacking context management
+     ============================================ */
+  
+  --z-base: 1;              /* Base layer - normal content */
+  --z-sticky: 10;           /* Sticky headers and footers */
+  --z-dropdown: 100;        /* Dropdowns and popovers */
+  --z-overlay: 200;         /* Modal overlays */
+  --z-modal: 300;           /* Modal content */
+  --z-popover: 400;         /* High-priority popovers */
+  --z-toast: 500;           /* Toast notifications */
+  --z-tooltip: 600;         /* Tooltips (highest) */
+  
+  /* Component-specific z-index */
+  --z-header: var(--z-sticky);
+  --z-sidebar: var(--z-base);
+  --z-message-area: var(--z-base);
+  --z-details-panel: var(--z-base);
+  --z-emoji-picker: var(--z-dropdown);
+  --z-context-menu: var(--z-dropdown);
+  --z-search-overlay: var(--z-overlay);
+  
+  
+  /* ============================================
+     OPACITY VALUES
+     Standard opacity levels for consistency
+     ============================================ */
+  
+  --opacity-disabled: 0.4;      /* Disabled elements */
+  --opacity-muted: 0.6;         /* Muted or secondary elements */
+  --opacity-subtle: 0.8;        /* Subtle elements */
+  --opacity-overlay: 0.6;       /* Modal/overlay backgrounds */
+  
+  
+  /* ============================================
+     BORDERS
+     Border widths and styles
+     ============================================ */
+  
+  --border-width-thin: 1px;     /* Thin border */
+  --border-width-medium: 2px;   /* Medium border */
+  --border-width-thick: 4px;    /* Thick border - accent indicators */
+  
+  --border-style: solid;        /* Default border style */
+  
+  /* Combined border properties */
+  --border-default: var(--border-width-thin) var(--border-style) var(--color-border);
+  --border-light: var(--border-width-thin) var(--border-style) var(--color-border-light);
+  --border-accent: var(--border-width-thick) var(--border-style) var(--color-accent);
+  
+  
+  /* ============================================
+     RTL AND DIRECTIONAL SUPPORT
+     Values for right-to-left language support
+     Validates: Requirement 1.3
+     ============================================ */
+  
+  /* Directional properties (use with logical properties) */
+  --direction: ltr;             /* Default to left-to-right */
+  --text-align-start: left;     /* Text alignment start */
+  --text-align-end: right;      /* Text alignment end */
+  
+  /* Bubble positioning */
+  --bubble-outgoing-align: flex-start;  /* Outgoing messages align left */
+  --bubble-incoming-align: flex-end;    /* Incoming messages align right */
+  
+  /* Note: For RTL support, override these in [dir="rtl"] selector */
+  
+  
+  /* ============================================
+     BREAKPOINTS
+     Responsive design breakpoints
+     Validates: Requirements 10.1, 10.2, 10.3
+     ============================================ */
+  
+  /* Media query breakpoints (use in @media rules) */
+  /* Note: CSS variables cannot be used in media queries directly */
+  /* These are for documentation; use actual values in @media rules */
+  /* 
+    --breakpoint-mobile: 768px;    Mobile and below
+    --breakpoint-tablet: 1024px;   Tablet and below
+    --breakpoint-desktop: 1280px;  Desktop and above
+    --breakpoint-wide: 1600px;     Wide screens
+  */
+  
+  
+  /* ============================================
+     SPECIAL EFFECTS
+     Additional visual effects
+     ============================================ */
+  
+  /* Backdrop blur for glass morphism effects */
+  --backdrop-blur-sm: blur(8px);
+  --backdrop-blur-md: blur(16px);
+  --backdrop-blur-lg: blur(24px);
+  
+  /* Gradient overlays */
+  --gradient-overlay: linear-gradient(180deg, 
+    rgba(11, 20, 26, 0) 0%, 
+    rgba(11, 20, 26, 0.6) 100%
+  );
+  
+  /* Chat background pattern (optional decorative) */
+  --chat-bg-pattern: none; /* Can be set to a subtle pattern image */
+  
+  
+  /* ============================================
+     COMPONENT-SPECIFIC VARIABLES
+     Variables for specific components
+     ============================================ */
+  
+  /* Typing Indicator */
+  --typing-dot-size: 8px;
+  --typing-dot-spacing: 4px;
+  --typing-animation-duration: 1.4s;
+  
+  /* Unread Badge */
+  --badge-size: 20px;
+  --badge-font-size: 12px;
+  
+  /* Selection Border (Active Chat) */
+  --selection-border-width: 4px;
+  --selection-border-color: var(--color-accent);
+  
+  /* Voice Recording */
+  --voice-recording-color: #ef4444;
+  --voice-recording-pulse-duration: 1.5s;
+  
+  /* Online Status Indicator */
+  --status-indicator-size: 12px;
+  --status-indicator-border: 2px solid var(--bg-secondary);
+}
+
+
+/* ============================================
+   RTL (RIGHT-TO-LEFT) OVERRIDES
+   Arabic and other RTL language support
+   Validates: Requirement 1.3
+   ============================================ */
+
+[dir="rtl"] {
+  --direction: rtl;
+  --text-align-start: right;
+  --text-align-end: left;
+  
+  /* Swap bubble alignment for RTL */
+  --bubble-outgoing-align: flex-end;
+  --bubble-incoming-align: flex-start;
+}
+
+
+/* ============================================
+   LIGHT THEME OVERRIDES (Future Extension)
+   Placeholder for potential light theme support
+   ============================================ */
+
+/*
+[data-theme="light"] {
+  --bg-primary: #f0f2f5;
+  --bg-secondary: #ffffff;
+  --bg-chat: #efeae2;
+  --bg-bubble-outgoing: #dcf8c6;
+  --bg-bubble-incoming: #ffffff;
+  --color-text-primary: #111b21;
+  --color-text-secondary: #667781;
+  ... (complete light theme values)
+}
+*/
+
+
+/* ============================================
+   UTILITY CLASSES (Optional)
+   Common utility classes using CSS variables
+   ============================================ */
+
+/* These can be used throughout the application for consistency */
+
+.text-primary { color: var(--color-text-primary); }
+.text-secondary { color: var(--color-text-secondary); }
+.text-accent { color: var(--color-accent); }
+
+.bg-primary { background-color: var(--bg-primary); }
+.bg-secondary { background-color: var(--bg-secondary); }
+.bg-hover { background-color: var(--bg-hover); }
+
+.transition-default { transition: var(--transition-hover); }
+.transition-fade { transition: var(--transition-fade); }
+
+.shadow-sm { box-shadow: var(--shadow-sm); }
+.shadow-md { box-shadow: var(--shadow-md); }
+.shadow-lg { box-shadow: var(--shadow-lg); }

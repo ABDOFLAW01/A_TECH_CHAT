@@ -1,0 +1,279 @@
+/**
+ * ChatListItem Styles - WhatsApp-Inspired Design
+ * 
+ * Validates: Requirements 4.2, 4.3, 4.4, 4.5
+ */
+
+.chat-list-item {
+  display: flex;
+  align-items: center;
+  padding: var(--padding-chat-item);
+  gap: var(--spacing-md);
+  cursor: pointer;
+  background-color: transparent;
+  border: none;
+  transition: var(--transition-hover);
+  position: relative;
+  user-select: none;
+}
+
+/* ============================================
+   HOVER STATE
+   Validates: Requirement 4.4
+   ============================================ */
+
+.chat-list-item:hover {
+  background-color: var(--bg-hover);
+}
+
+/* ============================================
+   SELECTED STATE
+   Validates: Requirement 4.5
+   ============================================ */
+
+.chat-list-item--selected {
+  background-color: var(--bg-hover);
+}
+
+/* Selection indicator border (left side for LTR, right side for RTL) */
+.chat-list-item--selected::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--selection-border-width);
+  background-color: var(--selection-border-color);
+}
+
+/* ============================================
+   AVATAR SECTION
+   Validates: Requirement 4.3
+   ============================================ */
+
+.chat-list-item__avatar {
+  flex-shrink: 0;
+  width: var(--avatar-sm);
+  height: var(--avatar-sm);
+}
+
+/* Ensure avatar maintains proper size */
+.chat-list-item__avatar .avatar {
+  width: var(--avatar-sm);
+  height: var(--avatar-sm);
+}
+
+/* ============================================
+   CONTENT SECTION
+   Validates: Requirement 4.3
+   ============================================ */
+
+.chat-list-item__content {
+  flex: 1;
+  min-width: 0; /* Allows text truncation */
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+/* ============================================
+   HEADER ROW (Name + Timestamp)
+   Validates: Requirement 4.3
+   ============================================ */
+
+.chat-list-item__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--spacing-sm);
+}
+
+.chat-list-item__name {
+  flex: 1;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-normal);
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Bold name for unread chats - Validates: Requirement 4.2 */
+.chat-list-item--unread .chat-list-item__name {
+  font-weight: var(--font-weight-semibold);
+}
+
+.chat-list-item__time {
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-normal);
+}
+
+/* Green timestamp for unread chats - Validates: Requirement 4.2 */
+.chat-list-item--unread .chat-list-item__time {
+  color: var(--color-unread-badge);
+  font-weight: var(--font-weight-medium);
+}
+
+/* ============================================
+   FOOTER ROW (Last Message + Badge)
+   Validates: Requirement 4.3
+   ============================================ */
+
+.chat-list-item__footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.chat-list-item__message {
+  flex: 1;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--font-weight-normal);
+}
+
+/* Bold last message for unread chats - Validates: Requirement 4.2 */
+.chat-list-item--unread .chat-list-item__message {
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+/* ============================================
+   UNREAD BADGE
+   Validates: Requirement 4.2
+   ============================================ */
+
+.chat-list-item__badge {
+  flex-shrink: 0;
+  min-width: var(--badge-size);
+  height: var(--badge-size);
+  padding: 0 var(--spacing-xs);
+  
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  
+  background-color: var(--color-unread-badge);
+  color: var(--color-text-on-accent);
+  
+  border-radius: var(--border-radius-full);
+  
+  font-size: var(--badge-font-size);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+}
+
+/* Badge with 2+ digits needs more padding */
+.chat-list-item__badge {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+/* ============================================
+   FOCUS STATE (Keyboard Navigation)
+   ============================================ */
+
+.chat-list-item:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+/* ============================================
+   ACTIVE STATE (Click/Press)
+   ============================================ */
+
+.chat-list-item:active {
+  background-color: var(--bg-active);
+}
+
+/* ============================================
+   RTL SUPPORT
+   ============================================ */
+
+[dir="rtl"] .chat-list-item--selected::before {
+  left: auto;
+  right: 0;
+}
+
+[dir="ltr"] .chat-list-item--selected::before {
+  left: 0;
+  right: auto;
+}
+
+/* ============================================
+   RESPONSIVE DESIGN
+   ============================================ */
+
+/* Mobile: Increase touch target size */
+@media (max-width: 767px) {
+  .chat-list-item {
+    padding: var(--spacing-md) var(--spacing-md);
+    min-height: var(--touch-target-min);
+  }
+  
+  .chat-list-item__name {
+    font-size: var(--font-size-md);
+  }
+  
+  .chat-list-item__message {
+    font-size: var(--font-size-xs);
+  }
+}
+
+/* ============================================
+   ACCESSIBILITY
+   ============================================ */
+
+/* Reduce motion for users who prefer it */
+@media (prefers-reduced-motion: reduce) {
+  .chat-list-item {
+    transition: none;
+  }
+}
+
+/* High contrast mode support */
+@media (prefers-contrast: high) {
+  .chat-list-item {
+    border-bottom: 1px solid var(--color-border);
+  }
+  
+  .chat-list-item--selected {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+  }
+  
+  .chat-list-item__badge {
+    border: 1px solid var(--color-text-on-accent);
+  }
+}
+
+/* ============================================
+   LOADING STATE (Optional Enhancement)
+   ============================================ */
+
+.chat-list-item--loading {
+  pointer-events: none;
+  opacity: 0.6;
+}
+
+.chat-list-item--loading .chat-list-item__avatar,
+.chat-list-item--loading .chat-list-item__name,
+.chat-list-item--loading .chat-list-item__message {
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}

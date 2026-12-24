@@ -9,7 +9,10 @@ const {
   otpRequestLimiter,
 } = require('../middleware');
 const { FOUNDER_EMAIL, roleLevel, canAssignRole } = require('../roles');
-const { activeStatus, canManageTarget, now, publicUser, safeUnlinkUpload } = require('../utils');
+const {
+  activeStatus, canManageTarget, decorateMessage, now, publicUser, safeUnlinkUpload,
+  signUploadUrl,
+} = require('../utils');
 
 function createAdminRouter({ connectedUserDisconnect, io }) {
   const router = express.Router();
@@ -134,6 +137,144 @@ function createAdminRouter({ connectedUserDisconnect, io }) {
       chats: chats.count,
       messages: messages.count,
     });
+  });
+
+  router.get('/api/admin/chats', authMiddleware, requireRank(2), async (req, res) => {
+    const search = String(req.query.search || '').trim().slice(0, 100);
+    const pattern = `%${search}%`;
+    const chats = await all(
+      `SELECT c.id,c.type,c.name,c.created_at,
+        (SELECT COUNT(*) FROM chat_members cm WHERE cm.chat_id=c.id) AS member_count,
+        (SELECT GROUP_CONCAT(u.name, ', ')
+         FROM chat_members cm JOIN users u ON u.id=cm.user_id
+         WHERE cm.chat_id=c.id) AS participants,
+        (SELECT COALESCE(NULLIF(m.text,''),NULLIF(m.file_name,''),'مرفق')
+         FROM messages m WHERE m.chat_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_message,
+        (SELECT m.created_at FROM messages m
+         WHERE m.chat_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_message_time,
+        (SELECT COUNT(*) FROM messages m WHERE m.chat_id=c.id) AS message_count
+       FROM chats c
+       WHERE ?='' OR COALESCE(c.name,'') LIKE ?
+         OR EXISTS (
+           SELECT 1 FROM chat_members cm JOIN users u ON u.id=cm.user_id
+           WHERE cm.chat_id=c.id AND (u.name LIKE ? OR u.email LIKE ?)
+         )
+       ORDER BY COALESCE(last_message_time,c.created_at) DESC,c.id DESC
+       LIMIT 200`,
+      [search, pattern, pattern, pattern],
+    );
+    res.json({ chats });
+  });
+
+  router.get('/api/admin/chats/:chatId/messages', authMiddleware, requireRank(2), async (req, res) => {
+    const chatId = Number(req.params.chatId);
+    if (!Number.isSafeInteger(chatId) || chatId <= 0) {
+      return res.status(400).json({ error: 'معرّف المحادثة غير صالح' });
+    }
+    const chat = await get('SELECT id,type,name FROM chats WHERE id=?', [chatId]);
+    if (!chat) return res.status(404).json({ error: 'المحادثة غير موجودة' });
+    const search = String(req.query.search || '').trim().slice(0, 200);
+    const pattern = `%${search}%`;
+    const messages = await all(
+      `SELECT m.*,u.name AS sender_name,u.avatar_url AS sender_avatar_url,u.role AS sender_role
+       FROM messages m JOIN users u ON u.id=m.sender_id
+       WHERE m.chat_id=? AND (?='' OR COALESCE(m.text,'') LIKE ? OR COALESCE(m.file_name,'') LIKE ?)
+       ORDER BY m.id DESC LIMIT 200`,
+      [chatId, search, pattern, pattern],
+    );
+    res.json({
+      chat,
+      messages: messages.reverse().map(decorateMessage),
+    });
+  });
+
+  router.get('/api/admin/statuses', authMiddleware, requireRank(2), async (req, res) => {
+    const search = String(req.query.search || '').trim().slice(0, 100);
+    const pattern = `%${search}%`;
+    const statuses = await all(
+      `SELECT s.id,s.user_id,s.text,s.media_url,s.media_type,s.background_color,
+         s.created_at,s.expires_at,u.name AS user_name,u.email AS user_email,
+         u.role AS user_role,u.avatar_url AS user_avatar_url,
+         (SELECT COUNT(*) FROM status_views sv WHERE sv.status_id=s.id) AS views_count
+       FROM statuses s JOIN users u ON u.id=s.user_id
+       WHERE s.expires_at>? AND (?='' OR u.name LIKE ? OR u.email LIKE ? OR s.text LIKE ?)
+       ORDER BY s.created_at DESC,s.id DESC LIMIT 200`,
+      [now(), search, pattern, pattern, pattern],
+    );
+    res.json({
+      statuses: statuses.map((status) => ({
+        id: status.id,
+        userId: status.user_id,
+        userName: status.user_name,
+        userEmail: status.user_email,
+        userRole: status.user_role,
+        userAvatarUrl: signUploadUrl(status.user_avatar_url),
+        text: status.text || '',
+        mediaUrl: signUploadUrl(status.media_url),
+        mediaType: status.media_type,
+        backgroundColor: status.background_color,
+        viewsCount: Number(status.views_count || 0),
+        createdAt: status.created_at,
+        expiresAt: status.expires_at,
+      })),
+    });
+  });
+
+  router.delete('/api/admin/statuses/:statusId', authMiddleware, requireRank(3), async (req, res) => {
+    const statusId = Number(req.params.statusId);
+    if (!Number.isSafeInteger(statusId) || statusId <= 0) {
+      return res.status(400).json({ error: 'معرّف الحالة غير صالح' });
+    }
+    const status = await get(
+      `SELECT s.*,u.id AS author_id,u.name AS author_name,u.email AS author_email,
+         u.role AS author_role
+       FROM statuses s JOIN users u ON u.id=s.user_id WHERE s.id=?`,
+      [statusId],
+    );
+    if (!status) return res.status(404).json({ error: 'الحالة غير موجودة' });
+    const author = { id: status.author_id, role: status.author_role, email: status.author_email };
+    if (!canManageTarget(req.currentUser, author) ||
+        author.email.toLowerCase() === FOUNDER_EMAIL) {
+      return res.status(403).json({ error: 'لا يجوز حذف حالة شخص برتبة مساوية أو أعلى منك' });
+    }
+
+    await run('DELETE FROM statuses WHERE id=?', [statusId]);
+    await writeAdminLog(req.currentUser, 'status_deleted', author, `status=${statusId}`);
+    if (status.media_url?.startsWith('/uploads/')) {
+      const references = await get(
+        `SELECT (SELECT COUNT(*) FROM messages WHERE file_url=?)
+          + (SELECT COUNT(*) FROM users WHERE avatar_url=? OR cover_url=?)
+          + (SELECT COUNT(*) FROM statuses WHERE media_url=?) AS count`,
+        [status.media_url, status.media_url, status.media_url, status.media_url],
+      );
+      if (references.count === 0) safeUnlinkUpload(status.media_url);
+    }
+    res.json({ ok: true });
+  });
+
+  router.get('/api/admin/calls', authMiddleware, requireRank(2), async (req, res) => {
+    const search = String(req.query.search || '').trim().slice(0, 100);
+    const pattern = `%${search}%`;
+    const calls = await all(
+      `SELECT cl.id,cl.chat_id,cl.caller_id,cl.type,cl.status,cl.duration_seconds,
+         cl.started_at,cl.ended_at,c.type AS chat_type,c.name AS chat_name,
+         caller.name AS caller_name,caller.email AS caller_email,caller.role AS caller_role,
+         (SELECT GROUP_CONCAT(u.name, ', ')
+          FROM chat_members cm JOIN users u ON u.id=cm.user_id
+          WHERE cm.chat_id=cl.chat_id) AS participants
+       FROM calls cl
+       JOIN chats c ON c.id=cl.chat_id
+       JOIN users caller ON caller.id=cl.caller_id
+       WHERE ?='' OR caller.name LIKE ? OR caller.email LIKE ?
+         OR COALESCE(c.name,'') LIKE ?
+         OR EXISTS (
+           SELECT 1 FROM chat_members cm JOIN users u ON u.id=cm.user_id
+           WHERE cm.chat_id=cl.chat_id AND (u.name LIKE ? OR u.email LIKE ?)
+         )
+       ORDER BY cl.id DESC LIMIT 200`,
+      [search, pattern, pattern, pattern, pattern, pattern],
+    );
+    res.json({ calls });
   });
 
   router.get('/api/admin/users', authMiddleware, adminMiddleware, async (req, res) => {
@@ -482,15 +623,21 @@ function createAdminRouter({ connectedUserDisconnect, io }) {
       [Number(req.params.messageId)],
     );
     if (!message) return res.status(404).json({ error: 'الرسالة غير موجودة' });
+    if (message.is_deleted) return res.status(409).json({ error: 'الرسالة محذوفة بالفعل' });
     const sender = { id: message.sender_user_id, role: message.sender_role, email: message.sender_email };
     if (!canManageTarget(req.currentUser, sender) || sender.email.toLowerCase() === FOUNDER_EMAIL) {
       return res.status(403).json({ error: 'لا يجوز حذف رسالة شخص برتبة مساوية أو أعلى منك' });
     }
-    if (message.file_url?.startsWith('/uploads/')) safeUnlinkUpload(message.file_url);
-    await run(
-      "UPDATE messages SET text='تم حذف هذه الرسالة',file_url=NULL,file_name=NULL,file_type=NULL,is_deleted=1 WHERE id=?",
+    const fileUrl = message.file_url;
+    const update = await run(
+      "UPDATE messages SET text='تم حذف هذه الرسالة',file_url=NULL,file_name=NULL,file_type=NULL,is_deleted=1 WHERE id=? AND is_deleted=0",
       [message.id],
     );
+    if (update.changes === 0) return res.status(409).json({ error: 'الرسالة محذوفة بالفعل' });
+    if (fileUrl?.startsWith('/uploads/')) {
+      const references = await get('SELECT COUNT(*) AS count FROM messages WHERE file_url=?', [fileUrl]);
+      if (references.count === 0) safeUnlinkUpload(fileUrl);
+    }
     await writeAdminLog(req.currentUser, 'message_deleted', sender, `message=${message.id}; chat=${message.chat_id}`);
     io.to(`chat:${message.chat_id}`).emit('message_removed', { messageId: message.id });
     res.json({ ok: true });

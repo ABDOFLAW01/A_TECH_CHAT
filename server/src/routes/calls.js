@@ -1,9 +1,13 @@
 const express = require('express');
 const { all, get, run } = require('../db');
 const { authMiddleware } = require('../middleware');
+const {
+  stunUrls, turnUrls, turnSharedSecret, turnCredentialTtlSeconds,
+} = require('../config');
+const { buildIceServers } = require('../call-ice');
 const { now, signUploadUrl } = require('../utils');
 
-const CALL_STATUSES = new Set(['ringing', 'answered', 'missed', 'declined', 'ended']);
+const CALL_STATUSES = new Set(['answered', 'missed', 'declined', 'cancelled', 'ended']);
 
 function createCallsRouter({ io }) {
   const router = express.Router();
@@ -41,14 +45,37 @@ function createCallsRouter({ io }) {
     });
   });
 
+  router.get('/api/calls/ice-config', authMiddleware, (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      iceServers: buildIceServers({
+        stunUrls,
+        turnUrls,
+        turnSharedSecret,
+        turnCredentialTtlSeconds,
+        userId: req.userId,
+      }),
+    });
+  });
+
   router.post('/api/calls', authMiddleware, async (req, res) => {
     const chatId = Number(req.body.chatId);
     const type = String(req.body.type || 'audio');
     if (!Number.isSafeInteger(chatId) || chatId <= 0 || !['audio', 'video'].includes(type)) {
       return res.status(400).json({ error: 'بيانات المكالمة غير صالحة' });
     }
+    const chat = await get('SELECT type FROM chats WHERE id=?', [chatId]);
+    if (!chat) return res.status(404).json({ error: 'المحادثة غير موجودة' });
+    if (chat.type !== 'direct') {
+      return res.status(400).json({ error: 'المكالمات الصوتية والمرئية تدعم المحادثات الفردية فقط حاليًا' });
+    }
     const member = await get('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?', [chatId, req.userId]);
     if (!member) return res.status(403).json({ error: 'ليس لديك وصول لهذه المحادثة' });
+    const existing = await get(
+      "SELECT id FROM calls WHERE chat_id=? AND status IN ('ringing','answered') ORDER BY id DESC LIMIT 1",
+      [chatId],
+    );
+    if (existing) return res.status(409).json({ error: 'هناك مكالمة نشطة بالفعل في هذه المحادثة' });
 
     const startedAt = now();
     const result = await run(
@@ -91,7 +118,41 @@ function createCallsRouter({ io }) {
     );
     if (!member) return res.status(403).json({ error: 'ليس لديك وصول لهذه المكالمة' });
 
-    const isFinished = ['missed', 'declined', 'ended'].includes(status);
+    if (['ended', 'missed', 'declined', 'cancelled'].includes(call.status)) {
+      return res.json({
+        call: {
+          id: call.id,
+          chatId: call.chat_id,
+          callerId: call.caller_id,
+          status: call.status,
+          endedAt: call.ended_at,
+          durationSeconds: Number(call.duration_seconds || 0),
+        },
+      });
+    }
+    if (status === 'answered' && call.status !== 'ringing') {
+      return res.status(409).json({ error: 'المكالمة لم تعد متاحة للرد' });
+    }
+    if (status === 'answered' && call.caller_id === req.userId) {
+      return res.status(403).json({ error: 'المتصل لا يمكنه الرد على مكالمته' });
+    }
+    if (['missed', 'declined', 'cancelled'].includes(status) && call.status !== 'ringing') {
+      return res.status(409).json({ error: 'لا يمكن إنهاء المكالمة بهذه الحالة الآن' });
+    }
+    if (status === 'ended' && call.status !== 'answered') {
+      return res.status(409).json({ error: 'لا يمكن إنهاء مكالمة لم يتم الرد عليها' });
+    }
+    if (status === 'cancelled' && call.caller_id !== req.userId) {
+      return res.status(403).json({ error: 'يمكن لمتصل المكالمة إلغاءها فقط قبل الرد' });
+    }
+    if (status === 'declined' && call.caller_id === req.userId) {
+      return res.status(403).json({ error: 'المتصل لا يمكنه رفض مكالمته' });
+    }
+    if (status === 'missed' && call.caller_id !== req.userId) {
+      return res.status(403).json({ error: 'المتصل فقط يمكنه إنهاء المكالمة كفائتة' });
+    }
+
+    const isFinished = ['missed', 'declined', 'cancelled', 'ended'].includes(status);
     const endedAt = isFinished ? now() : call.ended_at;
     const rawDuration = Number(req.body.durationSeconds);
     const durationSeconds = Number.isFinite(rawDuration) && rawDuration >= 0
@@ -102,8 +163,19 @@ function createCallsRouter({ io }) {
       'UPDATE calls SET status=?,ended_at=?,duration_seconds=? WHERE id=?',
       [status, endedAt, durationSeconds, callId],
     );
-    const updated = { id: callId, chatId: call.chat_id, status, endedAt, durationSeconds };
+    const updated = {
+      id: callId,
+      chatId: call.chat_id,
+      callerId: call.caller_id,
+      status,
+      endedAt,
+      durationSeconds,
+    };
     io.to(`chat:${call.chat_id}`).emit('call_updated', updated);
+    const participants = await all('SELECT user_id FROM chat_members WHERE chat_id=?', [call.chat_id]);
+    for (const participant of participants) {
+      io.to(String(participant.user_id)).emit('call_updated', updated);
+    }
     res.json({ call: updated });
   });
 

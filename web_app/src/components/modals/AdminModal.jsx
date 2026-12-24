@@ -6,7 +6,8 @@ import Avatar from '../common/Avatar'
 import Modal from '../common/Modal'
 import { api } from '../../services/api'
 import { assignableRoles, canManageRole, ROLE_CHOICES, roleLevel, uiText } from '../../constants/i18n'
-import { errorText } from '../../utils/chat'
+import { errorText, formatDuration, resolveAssetUrl } from '../../utils/chat'
+import { AttachmentMessage, MessageText } from '../chat/MessageContent'
 
 function Stat({ label, value }) {
   return <div className="admin-stat"><strong>{value}</strong><small>{label}</small></div>
@@ -15,6 +16,11 @@ function Stat({ label, value }) {
 export default function AdminModal({ user, language, onClose, notify, onPreview, onDataChanged, onPlatformBannerChanged }) {
   const [overview, setOverview] = useState(null)
   const [users, setUsers] = useState([])
+  const [chats, setChats] = useState([])
+  const [adminStatuses, setAdminStatuses] = useState([])
+  const [adminCalls, setAdminCalls] = useState([])
+  const [selectedChat, setSelectedChat] = useState(null)
+  const [messages, setMessages] = useState([])
   const [reports, setReports] = useState([])
   const [moderators, setModerators] = useState([])
   const [logs, setLogs] = useState([])
@@ -22,6 +28,11 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
   const [events, setEvents] = useState([])
   const [platformBanner, setPlatformBanner] = useState('')
   const [query, setQuery] = useState('')
+  const [chatQuery, setChatQuery] = useState('')
+  const [messageQuery, setMessageQuery] = useState('')
+  const [statusQuery, setStatusQuery] = useState('')
+  const [callQuery, setCallQuery] = useState('')
+  const [messagesLoading, setMessagesLoading] = useState(false)
   const [loading, setLoading] = useState(true)
   const [activeSection, setActiveSection] = useState(roleLevel(user.role) >= 3 ? 'users' : 'reports')
   const [announcement, setAnnouncement] = useState({ title: '', body: '' })
@@ -35,6 +46,9 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       requests.push(api.get('/api/admin/users').then(({ data }) => ['users', data.users || []]))
     }
     if (roleLevel(user.role) >= 2) {
+      requests.push(api.get('/api/admin/chats').then(({ data }) => ['chats', data.chats || []]))
+      requests.push(api.get('/api/admin/statuses').then(({ data }) => ['statuses', data.statuses || []]))
+      requests.push(api.get('/api/admin/calls').then(({ data }) => ['calls', data.calls || []]))
       requests.push(api.get('/api/admin/reports').then(({ data }) => ['reports', data.reports || []]))
       requests.push(api.get('/api/admin/moderators').then(({ data }) => ['moderators', data.moderators || []]))
     }
@@ -53,6 +67,9 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       results.forEach(([key, data]) => {
         if (key === 'overview') setOverview(data)
         if (key === 'users') setUsers(data)
+        if (key === 'chats') setChats(data)
+        if (key === 'statuses') setAdminStatuses(data)
+        if (key === 'calls') setAdminCalls(data)
         if (key === 'reports') setReports(data)
         if (key === 'moderators') setModerators(data)
         if (key === 'logs') setLogs(data)
@@ -67,6 +84,64 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
     })
     return () => { active = false }
   }, [notify, user.role])
+
+  useEffect(() => {
+    if (activeSection !== 'chats' || !selectedChat) return undefined
+    let active = true
+    const timer = window.setTimeout(() => {
+      setMessagesLoading(true)
+      api.get(`/api/admin/chats/${selectedChat.id}/messages`, {
+        params: { search: messageQuery },
+      }).then(({ data }) => {
+        if (active) setMessages(data.messages || [])
+      }).catch((error) => {
+        if (active) notify(errorText(error))
+      }).finally(() => {
+        if (active) setMessagesLoading(false)
+      })
+    }, 180)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [activeSection, selectedChat, messageQuery, notify])
+
+  async function searchChats(event) {
+    event.preventDefault()
+    try {
+      const { data } = await api.get('/api/admin/chats', { params: { search: chatQuery } })
+      setChats(data.chats || [])
+    } catch (error) {
+      notify(errorText(error))
+    }
+  }
+
+  async function deleteAdminMessage(message) {
+    if (!window.confirm(uiText('حذف الرسالة من المحادثة للجميع؟', language))) return
+    try {
+      await api.delete(`/api/admin/messages/${message.id}`)
+      setMessages((current) => current.map((item) => String(item.id) === String(message.id)
+        ? { ...item, is_deleted: 1, text: 'تم حذف هذه الرسالة', file_url: null, file_name: null, file_type: null }
+        : item))
+      const { data } = await api.get('/api/admin/chats', { params: { search: chatQuery } })
+      setChats(data.chats || [])
+      notify(uiText('تم حذف الرسالة من المحادثة', language))
+    } catch (error) {
+      notify(errorText(error))
+    }
+  }
+
+  async function deleteAdminStatus(status) {
+    if (!window.confirm(uiText('حذف هذه الحالة من المنصة؟', language))) return
+    try {
+      await api.delete(`/api/admin/statuses/${status.id}`)
+      setAdminStatuses((current) => current.filter((entry) => entry.id !== status.id))
+      onDataChanged()
+      notify(uiText('تم حذف الحالة من لوحة الإدارة', language))
+    } catch (error) {
+      notify(errorText(error))
+    }
+  }
 
   async function updateUser(userId, changes) {
     try {
@@ -170,8 +245,15 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
   }
 
   const filteredUsers = users.filter((entry) => `${entry.name} ${entry.email}`.toLowerCase().includes(query.toLowerCase()))
+  const filteredAdminStatuses = adminStatuses.filter((status) =>
+    `${status.userName} ${status.text}`.toLowerCase().includes(statusQuery.trim().toLowerCase()))
+  const filteredAdminCalls = adminCalls.filter((call) =>
+    `${call.caller_name} ${call.participants} ${call.chat_name || ''}`.toLowerCase().includes(callQuery.trim().toLowerCase()))
   const sections = [
     ...(roleLevel(user.role) >= 3 ? [{ id: 'users', label: 'الأعضاء والصلاحيات' }] : []),
+    ...(roleLevel(user.role) >= 2 ? [{ id: 'chats', label: 'المحادثات والرسائل' }] : []),
+    ...(roleLevel(user.role) >= 2 ? [{ id: 'statuses', label: 'إشراف الحالات' }] : []),
+    ...(roleLevel(user.role) >= 2 ? [{ id: 'calls', label: 'سجل المكالمات' }] : []),
     ...(roleLevel(user.role) >= 2 ? [{ id: 'reports', label: 'البلاغات' }] : []),
     ...(roleLevel(user.role) >= 2 ? [{ id: 'moderators', label: 'فريق الإشراف' }] : []),
     ...(roleLevel(user.role) >= 5 ? [{ id: 'announcements', label: 'الإعلانات' }] : []),
@@ -198,6 +280,179 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
               <Stat label={uiText('المحادثات', language)} value={overview.chats} />
               <Stat label={uiText('الرسائل', language)} value={overview.messages} />
             </div>
+          )}
+          {activeSection === 'chats' && (
+            <section className="admin-chat-review">
+              <aside className="admin-chat-directory">
+                <form className="search-box admin-search" onSubmit={searchChats}>
+                  <Search size={16} />
+                  <input
+                    value={chatQuery}
+                    maxLength={100}
+                    onChange={(event) => setChatQuery(event.target.value)}
+                    placeholder={uiText('ابحث باسم عضو أو مجموعة', language)}
+                  />
+                </form>
+                <div className="admin-chat-list">
+                  {chats.map((chat) => (
+                    <button
+                      type="button"
+                      key={chat.id}
+                      className={`admin-chat-entry ${String(selectedChat?.id) === String(chat.id) ? 'selected' : ''}`}
+                      onClick={() => { setSelectedChat(chat); setMessageQuery(''); setMessages([]) }}
+                    >
+                      <strong>{chat.type === 'group' ? chat.name : chat.participants}</strong>
+                      <span>{chat.last_message || uiText('لا توجد رسائل', language)}</span>
+                      <small>{chat.message_count} {uiText('رسالة', language)} · {chat.member_count} {uiText('أعضاء', language)}</small>
+                    </button>
+                  ))}
+                  {chats.length === 0 && <p className="modal-hint">{uiText('لا توجد محادثات مطابقة.', language)}</p>}
+                </div>
+              </aside>
+              <section className="admin-chat-transcript">
+                {selectedChat ? (
+                  <>
+                    <header className="admin-section-heading">
+                      <h3>{selectedChat.type === 'group' ? selectedChat.name : selectedChat.participants}</h3>
+                      <span>{selectedChat.message_count} {uiText('رسالة', language)}</span>
+                    </header>
+                    <div className="search-box admin-search">
+                      <Search size={16} />
+                      <input
+                        value={messageQuery}
+                        maxLength={200}
+                        onChange={(event) => setMessageQuery(event.target.value)}
+                        placeholder={uiText('ابحث داخل الرسائل', language)}
+                      />
+                    </div>
+                    <div className="admin-message-list">
+                      {messagesLoading ? <p className="modal-hint">{uiText('جارٍ تحميل الرسائل…', language)}</p> : messages.map((message) => {
+                        const sender = { id: Number(message.sender_id), role: message.sender_role }
+                        const canDelete = roleLevel(user.role) >= 3 &&
+                          message.sender_role !== 'founder' &&
+                          canManageRole(user, sender) &&
+                          !message.is_deleted
+                        return (
+                          <article className="admin-message-record" key={message.id}>
+                            <header>
+                              <strong>{message.sender_name}</strong>
+                              <time>{new Date(message.created_at).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG')}</time>
+                            </header>
+                            {message.is_deleted
+                              ? <p className="deleted-message">{uiText('تم حذف هذه الرسالة', language)}</p>
+                              : <>
+                                  {message.file_url && <AttachmentMessage message={message} onPreview={onPreview} />}
+                                  {message.text && <MessageText text={message.text} />}
+                                </>}
+                            {canDelete && (
+                              <button type="button" className="secondary-button admin-message-delete" onClick={() => deleteAdminMessage(message)}>
+                                <Trash2 size={15} /> {uiText('حذف للجميع', language)}
+                              </button>
+                            )}
+                          </article>
+                        )
+                      })}
+                      {!messagesLoading && selectedChat && messages.length === 0 && (
+                        <p className="modal-hint">{uiText('لا توجد رسائل في هذه المحادثة.', language)}</p>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <p className="modal-hint">{uiText('اختر محادثة لمراجعة رسائلها.', language)}</p>
+                )}
+              </section>
+            </section>
+          )}
+          {activeSection === 'statuses' && (
+            <section className="admin-data-list">
+              <div className="admin-section-heading">
+                <h3>{uiText('مراجعة الحالات النشطة', language)}</h3>
+                <span>{filteredAdminStatuses.length} / {adminStatuses.length}</span>
+              </div>
+              <div className="search-box admin-search">
+                <Search size={16} />
+                <input
+                  value={statusQuery}
+                  maxLength={100}
+                  onChange={(event) => setStatusQuery(event.target.value)}
+                  placeholder={uiText('ابحث باسم العضو أو نص الحالة', language)}
+                />
+              </div>
+              {filteredAdminStatuses.map((status) => {
+                const author = { id: Number(status.userId), role: status.userRole }
+                const canDelete = roleLevel(user.role) >= 3 &&
+                  status.userRole !== 'founder' &&
+                  canManageRole(user, author)
+                return (
+                  <article className="admin-record admin-status-record" key={status.id}>
+                    <header className="admin-status-header">
+                      <Avatar name={status.userName} avatarUrl={status.userAvatarUrl} small />
+                      <div>
+                        <strong>{status.userName}</strong>
+                        <small>
+                          {uiText(ROLE_CHOICES.find((item) => item.role === status.userRole)?.label || status.userRole, language)}
+                          {' · '}{new Date(status.createdAt).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG')}
+                        </small>
+                      </div>
+                      <span className="admin-status-views">{uiText('المشاهدات:', language)} {status.viewsCount}</span>
+                    </header>
+                    {status.text && <p>{status.text}</p>}
+                    {status.mediaUrl && status.mediaType?.startsWith('image/') && (
+                      <img className="admin-status-media" src={resolveAssetUrl(status.mediaUrl)} alt={uiText('مرفق الحالة', language)} />
+                    )}
+                    {status.mediaUrl && status.mediaType?.startsWith('video/') && (
+                      <video className="admin-status-media" src={resolveAssetUrl(status.mediaUrl)} controls preload="metadata" />
+                    )}
+                    <small>{uiText('تنتهي في:', language)} {new Date(status.expiresAt).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG')}</small>
+                    {canDelete && (
+                      <div className="admin-record-actions">
+                        <button type="button" className="secondary-button danger" onClick={() => deleteAdminStatus(status)}>
+                          <Trash2 size={14} /> {uiText('حذف الحالة', language)}
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                )
+              })}
+              {!loading && filteredAdminStatuses.length === 0 && (
+                <p className="modal-hint">{uiText(statusQuery ? 'لا توجد حالات مطابقة.' : 'لا توجد حالات نشطة للمراجعة.', language)}</p>
+              )}
+            </section>
+          )}
+          {activeSection === 'calls' && (
+            <section className="admin-data-list">
+              <div className="admin-section-heading">
+                <h3>{uiText('سجل المكالمات', language)}</h3>
+                <span>{adminCalls.length}</span>
+              </div>
+              <p className="modal-hint">{uiText('هذا سجل بيانات المكالمات فقط؛ لا يتضمن صوتًا أو فيديو مسجلًا.', language)}</p>
+              <div className="search-box admin-search">
+                <Search size={16} />
+                <input
+                  value={callQuery}
+                  maxLength={100}
+                  onChange={(event) => setCallQuery(event.target.value)}
+                  placeholder={uiText('ابحث باسم عضو أو محادثة', language)}
+                />
+              </div>
+              {filteredAdminCalls.map((call) => (
+                <article className="admin-record admin-call-record" key={call.id}>
+                  <strong>{call.chat_name || call.participants || uiText('محادثة', language)}</strong>
+                  <p>
+                    {uiText('بدأها:', language)} {call.caller_name}
+                    {' · '}{call.type === 'video' ? uiText('مكالمة فيديو', language) : uiText('مكالمة صوتية', language)}
+                    {' · '}{uiText(({ ringing: 'جارٍ الاتصال', answered: 'تم الرد', missed: 'لم يتم الرد', declined: 'مرفوضة', ended: 'انتهت' })[call.status] || call.status, language)}
+                  </p>
+                  <small>
+                    {call.participants || '—'} · {new Date(call.started_at).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG')}
+                    {call.duration_seconds > 0 ? ` · ${formatDuration(call.duration_seconds)}` : ''}
+                  </small>
+                </article>
+              ))}
+              {!loading && filteredAdminCalls.length === 0 && (
+                <p className="modal-hint">{uiText(callQuery ? 'لا توجد مكالمات مطابقة.' : 'لا توجد مكالمات مسجلة.', language)}</p>
+              )}
+            </section>
           )}
           {activeSection === 'users' && (
             <>

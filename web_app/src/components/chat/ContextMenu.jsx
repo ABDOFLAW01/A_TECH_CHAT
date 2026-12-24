@@ -1,8 +1,8 @@
 import {
-  Bookmark, CheckSquare, Copy, Download, ExternalLink,
+  Bookmark, Copy, Download, ExternalLink,
   Forward, Info, Pin, Reply, Search, Sun, Trash2, X,
 } from 'lucide-react'
-import { canManageRole, roleLevel, uiText } from '../../constants/i18n'
+import { uiText } from '../../constants/i18n'
 import { resolveAssetUrl } from '../../utils/chat'
 
 function ContextMenuItem({ icon: Icon, label, onClick, danger = false }) {
@@ -15,7 +15,6 @@ function ContextMenuItem({ icon: Icon, label, onClick, danger = false }) {
 
 export default function ContextMenu({
   contextMenu,
-  user,
   currentUserId,
   language,
   onClose,
@@ -25,8 +24,7 @@ export default function ContextMenu({
   onCopy,
   onForward,
   onToggleFlag,
-  onStartSelect,
-  onDeleteMessage,
+  onDeleteOwnMessage,
   onCloseChat,
   onShowChatInfo,
   onShowMessageSearch,
@@ -77,7 +75,14 @@ export default function ContextMenu({
             <ContextMenuItem icon={Forward} label={uiText('إعادة توجيه', language)} onClick={() => { onForward(target); onClose() }} />
             <ContextMenuItem icon={Pin} label={uiText(target.pinned ? 'إلغاء التثبيت' : 'تثبيت', language)} onClick={() => { onToggleFlag(target, 'pin'); onClose() }} />
             <ContextMenuItem icon={Bookmark} label={uiText(target.starred ? 'إزالة النجمة' : 'تمييز بنجمة', language)} onClick={() => { onToggleFlag(target, 'star'); onClose() }} />
-            <ContextMenuItem icon={CheckSquare} label={uiText('تحديد', language)} onClick={() => { onStartSelect(target.id); onClose() }} />
+            {!target.is_deleted && String(target.sender_id) === String(currentUserId) && (
+              <ContextMenuItem
+                icon={Trash2}
+                label={uiText('حذف للجميع', language)}
+                danger
+                onClick={() => { onDeleteOwnMessage(target); onClose() }}
+              />
+            )}
             {fileUrl && (
               <>
                 <a className="context-menu-item" href={fileUrl} target="_blank" rel="noreferrer" onClick={onClose}>
@@ -88,29 +93,15 @@ export default function ContextMenu({
                 </a>
               </>
             )}
-            {!target.is_deleted &&
-              String(target.sender_id) !== String(currentUserId) &&
-              roleLevel(user.role) >= 3 &&
-              canManageRole(user, { id: Number(target.sender_id), role: target.sender_role }) &&
-              target.sender_role !== 'founder' && (
-                <ContextMenuItem
-                  icon={Trash2}
-                  label={uiText('حذف الرسالة', language)}
-                  danger
-                  onClick={() => { onDeleteMessage(target); onClose() }}
-                />
-            )}
           </>
         ) : contextMenu.type === 'background' ? (
           <>
-            <ContextMenuItem icon={CheckSquare} label={uiText('تحديد الرسائل', language)} onClick={() => { onStartSelect(null); onClose() }} />
             <ContextMenuItem icon={X} label={uiText('إغلاق الدردشة', language)} onClick={() => { onCloseChat(); onClose() }} />
           </>
         ) : (
           <>
             <ContextMenuItem icon={Info} label={uiText('معلومات جهة الاتصال / المجموعة', language)} onClick={() => { onShowChatInfo(target); onClose() }} />
             <ContextMenuItem icon={Search} label={uiText('بحث في المحادثة', language)} onClick={() => { onShowMessageSearch(); onClose() }} />
-            <ContextMenuItem icon={CheckSquare} label={uiText('تحديد الرسائل', language)} onClick={() => { onStartSelect(null); onClose() }} />
             <ContextMenuItem icon={Sun} label={`${uiText('سمة الدردشة', language)} (${target.chat_theme || 'dark'})`} onClick={() => { onChangeChatTheme(target); onClose() }} />
             <ContextMenuItem icon={Bookmark} label={uiText(target.is_favorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة', language)} onClick={() => { onToggleFavorite(target); onClose() }} />
             <ContextMenuItem icon={Download} label={uiText('تصدير الدردشة', language)} onClick={() => { onExportChat(target); onClose() }} />

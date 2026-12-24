@@ -6,7 +6,6 @@ const sharp = require('sharp');
 const { uploadsDir } = require('../config');
 const { all, get, run } = require('../db');
 const { authMiddleware } = require('../middleware');
-const { roleLevel } = require('../roles');
 const { upload } = require('../upload');
 const { isValidHexColor, now, safeUnlinkUpload, signUploadUrl } = require('../utils');
 
@@ -124,10 +123,8 @@ router.delete('/api/statuses/:statusId', authMiddleware, async (req, res) => {
   const statusId = Number(req.params.statusId);
   const status = await get('SELECT * FROM statuses WHERE id=?', [statusId]);
   if (!status) return res.status(404).json({ error: 'الحالة غير موجودة' });
-  const isOwner = status.user_id === req.userId;
-  const isStaff = roleLevel(req.currentUser.role) >= 3 && !req.currentUser.role_frozen;
-  if (!isOwner && !isStaff) {
-    return res.status(403).json({ error: 'لا يمكنك حذف هذه الحالة' });
+  if (status.user_id !== req.userId) {
+    return res.status(403).json({ error: 'يمكنك حذف حالاتك فقط من صفحة الحالات' });
   }
   await run('DELETE FROM statuses WHERE id=?', [statusId]);
   if (status.media_url) safeUnlinkUpload(status.media_url);

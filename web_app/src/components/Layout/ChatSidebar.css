@@ -1,0 +1,240 @@
+/**
+ * ChatSidebar Styles - WhatsApp-Inspired Design
+ * 
+ * Validates: Requirements 1.4, 4.1, 4.2, 4.6, 4.7
+ */
+
+.chat-sidebar {
+  width: var(--sidebar-width);
+  min-width: var(--sidebar-width);
+  height: 100%;
+  background-color: var(--bg-primary);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+
+/* ============================================
+   SEARCH BAR
+   Validates: Requirement 4.1
+   ============================================ */
+
+.chat-sidebar__search {
+  padding: var(--spacing-sm);
+  background-color: var(--bg-primary);
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.chat-sidebar__search-input-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  background-color: var(--bg-secondary);
+  border-radius: var(--border-radius-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  transition: var(--transition-hover);
+}
+
+.chat-sidebar__search-input-wrapper:focus-within {
+  background-color: var(--bg-hover);
+}
+
+.chat-sidebar__search-icon {
+  color: var(--color-icon-secondary);
+  flex-shrink: 0;
+  margin-inline-end: var(--spacing-sm);
+}
+
+.chat-sidebar__search-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-md);
+  font-family: var(--font-primary);
+  padding: 0;
+}
+
+.chat-sidebar__search-input::placeholder {
+  color: var(--color-text-secondary);
+}
+
+.chat-sidebar__search-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--color-icon-secondary);
+  cursor: pointer;
+  padding: var(--spacing-xs);
+  margin-inline-start: var(--spacing-xs);
+  border-radius: var(--border-radius-sm);
+  transition: var(--transition-hover);
+  flex-shrink: 0;
+}
+
+.chat-sidebar__search-clear:hover {
+  color: var(--color-icon-primary);
+  background-color: var(--bg-hover);
+}
+
+.chat-sidebar__search-clear:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* ============================================
+   CHAT LIST
+   Validates: Requirement 4.6
+   ============================================ */
+
+.chat-sidebar__list {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background-color: var(--bg-primary);
+}
+
+.chat-sidebar__empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 200px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-md);
+  padding: var(--spacing-lg);
+  text-align: center;
+}
+
+/* ============================================
+   NEW CHAT FAB (Floating Action Button)
+   Validates: Requirement 4.7
+   ============================================ */
+
+.chat-sidebar__fab {
+  position: absolute;
+  bottom: var(--spacing-lg);
+  /* Position based on text direction */
+  inset-inline-end: var(--spacing-lg);
+  
+  width: 56px;
+  height: 56px;
+  border-radius: var(--border-radius-full);
+  background-color: var(--color-accent);
+  color: var(--color-text-on-accent);
+  border: none;
+  outline: none;
+  cursor: pointer;
+  
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  
+  box-shadow: var(--shadow-md);
+  transition: all var(--transition-normal) var(--ease-in-out);
+  z-index: var(--z-sticky);
+}
+
+.chat-sidebar__fab:hover {
+  background-color: var(--color-accent-hover);
+  box-shadow: var(--shadow-lg);
+  transform: scale(1.05);
+}
+
+.chat-sidebar__fab:active {
+  transform: scale(0.95);
+}
+
+.chat-sidebar__fab:focus-visible {
+  outline: 3px solid var(--color-accent-light);
+  outline-offset: 3px;
+}
+
+/* FAB Icon */
+.chat-sidebar__fab svg {
+  width: 24px;
+  height: 24px;
+  stroke-width: 2.5;
+}
+
+/* ============================================
+   RESPONSIVE DESIGN
+   Mobile adjustments
+   ============================================ */
+
+/* Tablet and below: hide FAB positioning adjustments */
+@media (max-width: 1023px) {
+  .chat-sidebar__fab {
+    bottom: var(--spacing-md);
+    inset-inline-end: var(--spacing-md);
+  }
+}
+
+/* Mobile: Full width sidebar */
+@media (max-width: 767px) {
+  .chat-sidebar {
+    width: 100%;
+    min-width: 100%;
+  }
+  
+  .chat-sidebar__fab {
+    bottom: var(--spacing-md);
+    inset-inline-end: var(--spacing-md);
+    width: 48px;
+    height: 48px;
+  }
+  
+  .chat-sidebar__fab svg {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+/* ============================================
+   RTL SUPPORT
+   ============================================ */
+
+[dir="rtl"] .chat-sidebar__search-icon {
+  margin-left: var(--spacing-sm);
+  margin-right: 0;
+}
+
+[dir="rtl"] .chat-sidebar__search-clear {
+  margin-right: var(--spacing-xs);
+  margin-left: 0;
+}
+
+/* ============================================
+   ACCESSIBILITY
+   ============================================ */
+
+/* Reduce motion for users who prefer it */
+@media (prefers-reduced-motion: reduce) {
+  .chat-sidebar__fab {
+    transition: none;
+  }
+  
+  .chat-sidebar__fab:hover {
+    transform: none;
+  }
+  
+  .chat-sidebar__fab:active {
+    transform: none;
+  }
+}
+
+/* High contrast mode support */
+@media (prefers-contrast: high) {
+  .chat-sidebar__search-input-wrapper {
+    border: 1px solid var(--color-border);
+  }
+  
+  .chat-sidebar__fab {
+    border: 2px solid var(--color-text-on-accent);
+  }
+}

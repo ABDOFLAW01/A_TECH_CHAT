@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ArrowLeft, ArrowUpRight, Bookmark, Flag, Forward, MessageCircle, Mic,
-  Moon, MoreVertical, Paperclip, Phone, Pin, Plus, Reply, Search, Send,
-  Settings, Shield, Smile, Sun, Trash2, Video, X,
+  ArrowUpRight, Bookmark, Forward, MessageCircle, Mic,
+  Moon, Paperclip, Plus, Reply, Search, Send,
+  Settings, Shield, Smile, Sun, X,
 } from 'lucide-react'
 import { api, connectSocket, setSession, socket } from './services/api'
 import { roleLevel, TABS, uiText } from './constants/i18n'
@@ -10,17 +10,20 @@ import {
   bumpChatPreview, bumpConversationPreview, chatAvatar, chatTitle,
   dedupeChats, errorText, formatTime, resolveAssetUrl,
 } from './utils/chat'
+import { mergeMessages } from './utils/messages'
 import Avatar from './components/common/Avatar'
 import Modal from './components/common/Modal'
-import StatusMark from './components/common/StatusMark'
 import AuthScreen from './components/auth/AuthScreen'
 import WelcomePane from './components/chat/WelcomePane'
 import ContextMenu from './components/chat/ContextMenu'
-import { AttachmentMessage, MessageText } from './components/chat/MessageContent'
+import ChatHeader from './components/chat/ChatHeader'
+import MessageArea from './components/chat/MessageArea'
 import { ChatInfoModal, MessageInfoModal } from './components/modals/ChatModals'
 import ProfileModal from './components/modals/ProfileModal'
 import AdminModal from './components/modals/AdminModal'
 import TabSidebar from './components/tabs/TabSidebar'
+import CallOverlay from './components/calls/CallOverlay'
+import useCallSession from './hooks/useCallSession'
 import './App.css'
 
 function App() {
@@ -57,14 +60,11 @@ function App() {
   const [selectedMembers, setSelectedMembers] = useState([])
   const [toast, setToast] = useState('')
   const [isRecording, setIsRecording] = useState(false)
-  const [activeCall, setActiveCall] = useState(null)
   const [contextMenu, setContextMenu] = useState(null)
   const [chatDetails, setChatDetails] = useState(null)
   const [messageDetails, setMessageDetails] = useState(null)
   const [messageSearch, setMessageSearch] = useState('')
   const [showMessageSearch, setShowMessageSearch] = useState(false)
-  const [selectionMode, setSelectionMode] = useState(false)
-  const [selectedMessageIds, setSelectedMessageIds] = useState([])
   const [forwardingMessage, setForwardingMessage] = useState(null)
   const messagesEnd = useRef(null)
   const fileInput = useRef(null)
@@ -120,6 +120,22 @@ function App() {
     }
   }, [notify])
 
+  const {
+    activeCall,
+    incomingCall,
+    localStream,
+    remoteStream,
+    muted,
+    cameraEnabled,
+    elapsedSeconds,
+    startCall,
+    acceptCall,
+    rejectCall,
+    finishCall,
+    toggleMute,
+    toggleCamera,
+  } = useCallSession({ user, chats, language, notify, refreshCalls })
+
   const refreshChats = useCallback(async () => {
     if (!sessionStorage.getItem('accessToken')) return
     try {
@@ -152,28 +168,50 @@ function App() {
     if (!user || !activeSocket) return undefined
     const onConversationUpdated = (summary) => {
       const conversationId = summary?.conversation_id ?? summary?.conversationId
-      if (conversationId === undefined || String(conversationId) === String(selectedChat?.id)) return
-      setChats((current) => bumpConversationPreview(
-        current,
-        conversationId,
-        summary.last_message || 'مرفق',
-        summary.last_message_time || new Date().toISOString(),
-      ))
+      if (conversationId === undefined) return
+      const activeConversation = String(selectedChat?.id) === String(conversationId)
+      setChats((current) => {
+        const updated = bumpConversationPreview(
+          current,
+          conversationId,
+          summary.last_message || 'مرفق',
+          summary.last_message_time || new Date().toISOString(),
+        )
+        return updated.map((chat) => {
+          if (String(chat.id) !== String(conversationId)) return chat
+          const currentUnread = Number(chat.unread_count ?? chat.unreadCount ?? 0)
+          const reportedUnread = Number(summary.unread_count)
+          const unreadCount = activeConversation ? 0
+            : Number.isSafeInteger(reportedUnread) ? reportedUnread : currentUnread + 1
+          return { ...chat, unread_count: unreadCount, unreadCount }
+        })
+      })
     }
-    const onCallStarted = (payload) => {
-      refreshCalls()
-      notify(`${payload.callerName} · ${payload.type === 'video' ? uiText('مكالمة فيديو', language) : uiText('مكالمة صوتية', language)}`)
+    const onChatUnreadCount = ({ chatId, unreadCount }) => {
+      setChats((current) => current.map((chat) => String(chat.id) === String(chatId)
+        ? { ...chat, unread_count: unreadCount, unreadCount }
+        : chat))
     }
-    const onCallUpdated = () => refreshCalls()
     activeSocket.on('conversation_updated', onConversationUpdated)
-    activeSocket.on('call_started', onCallStarted)
-    activeSocket.on('call_updated', onCallUpdated)
+    activeSocket.on('chat_unread_count', onChatUnreadCount)
     return () => {
       activeSocket.off('conversation_updated', onConversationUpdated)
-      activeSocket.off('call_started', onCallStarted)
-      activeSocket.off('call_updated', onCallUpdated)
+      activeSocket.off('chat_unread_count', onChatUnreadCount)
     }
-  }, [user, selectedChat?.id, language, notify, refreshCalls])
+  }, [user, selectedChat])
+
+  useEffect(() => {
+    if (!user) return undefined
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') refreshChats()
+    }
+    window.addEventListener('focus', refreshChats)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    return () => {
+      window.removeEventListener('focus', refreshChats)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+    }
+  }, [user, refreshChats])
 
   useEffect(() => {
     if (!user) return undefined
@@ -214,16 +252,43 @@ function App() {
     let active = true
     const chatId = selectedChat.id
     const activeSocket = socket
-    const joinConversation = () => activeSocket?.emit('join_conversation', chatId)
-    if (activeSocket?.connected) joinConversation()
+    const loadMessages = async () => {
+      let data
+      try {
+        ({ data } = await api.get(`/api/chats/${chatId}/messages`))
+      } catch (error) {
+        if (active) notify(errorText(error))
+        return
+      }
+      if (!active) return
+      setMessages((current) => mergeMessages(current, data.messages, chatId))
+      try {
+        const { data: seen } = await api.post(`/api/chats/${chatId}/seen`)
+        if (!active) return
+        const seenIds = new Set((seen.messageIds || []).map(String))
+        if (seenIds.size) {
+          setMessages((current) => current.map((message) => seenIds.has(String(message.id))
+            ? { ...message, status: 'seen' }
+            : message))
+        }
+        setChats((current) => current.map((chat) => String(chat.id) === String(chatId)
+          ? { ...chat, unread_count: 0, unreadCount: 0 }
+          : chat))
+      } catch (error) {
+        if (active) notify(errorText(error))
+      }
+    }
+    const joinConversation = () => {
+      activeSocket?.emit('join_conversation', chatId, (result) => {
+        if (active && result?.joined) loadMessages()
+      })
+    }
+    loadMessages()
     activeSocket?.on('connect', joinConversation)
-    api.get(`/api/chats/${chatId}/messages`)
-      .then(({ data }) => { if (active) setMessages(data.messages || []) })
-      .catch((error) => notify(errorText(error)))
 
     const receive = (message) => {
       if (Number(message.chat_id) !== Number(chatId)) return
-      setMessages((current) => current.some((item) => item.id === message.id) ? current : [...current, message])
+      setMessages((current) => mergeMessages(current, [message], chatId))
       setChats((current) => bumpChatPreview(current, message))
       if (String(message.sender_id) !== String(currentUserId)) {
         activeSocket?.emit('message_delivered', { messageId: message.id })
@@ -234,13 +299,13 @@ function App() {
       if (Number(event.chatId) === Number(chatId)) setTyping(Boolean(event.isTyping))
     }
     const onDelivered = ({ messageId }) => {
-      setMessages((current) => current.map((item) => item.id === messageId ? { ...item, status: 'delivered' } : item))
+      setMessages((current) => current.map((item) => String(item.id) === String(messageId) ? { ...item, status: 'delivered' } : item))
     }
     const onSeen = ({ messageId }) => {
-      setMessages((current) => current.map((item) => item.id === messageId ? { ...item, status: 'seen' } : item))
+      setMessages((current) => current.map((item) => String(item.id) === String(messageId) ? { ...item, status: 'seen' } : item))
     }
     const onRemoved = ({ messageId }) => {
-      setMessages((current) => current.map((item) => item.id === messageId ? {
+      setMessages((current) => current.map((item) => String(item.id) === String(messageId) ? {
         ...item, is_deleted: 1, text: 'تم حذف هذه الرسالة', file_url: null, file_name: null, file_type: null,
       } : item))
     }
@@ -265,6 +330,7 @@ function App() {
     activeSocket?.on('message_removed', onRemoved)
     activeSocket?.on('message_reaction', onReaction)
     activeSocket?.on('message_flag', onFlag)
+    if (activeSocket?.connected) joinConversation()
     return () => {
       active = false
       activeSocket?.off('connect', joinConversation)
@@ -349,33 +415,6 @@ function App() {
     }
   }
 
-  async function startCall(chat, type) {
-    try {
-      const { data } = await api.post('/api/calls', { chatId: chat.id, type })
-      setActiveCall({
-        ...data.call,
-        startedAtMs: Date.now(),
-        chatName: chatTitle(chat, user, language),
-      })
-      refreshCalls()
-    } catch (error) {
-      notify(errorText(error))
-    }
-  }
-
-  async function endActiveCall(status = 'ended') {
-    if (!activeCall) return
-    const durationSeconds = Math.max(0, Math.floor((Date.now() - activeCall.startedAtMs) / 1000))
-    try {
-      await api.patch(`/api/calls/${activeCall.id}`, { status, durationSeconds })
-      refreshCalls()
-    } catch (error) {
-      notify(errorText(error))
-    } finally {
-      setActiveCall(null)
-    }
-  }
-
   async function sendText(event) {
     event?.preventDefault()
     if (!selectedChat || !draft.trim()) return
@@ -388,7 +427,7 @@ function App() {
         replyTo: reply?.id || null,
       })
       setReply(null)
-      setMessages((current) => current.some((item) => item.id === data.message.id) ? current : [...current, data.message])
+      setMessages((current) => mergeMessages(current, [data.message], selectedChat.id))
       refreshChats()
     } catch (error) {
       setDraft(text)
@@ -415,7 +454,7 @@ function App() {
     try {
       const { data } = await api.post(`/api/chats/${chatId}/upload`, body)
       if (Number(selectedChat?.id) === Number(chatId)) {
-        setMessages((current) => current.some((item) => item.id === data.message.id) ? current : [...current, data.message])
+        setMessages((current) => mergeMessages(current, [data.message], chatId))
       }
       setReply(null)
       refreshChats()
@@ -435,18 +474,6 @@ function App() {
         reason: reason.trim(),
       })
       notify('تم إرسال البلاغ للإدارة')
-    } catch (error) {
-      notify(errorText(error))
-    }
-  }
-
-  async function deleteMessage(message) {
-    try {
-      await api.delete(`/api/admin/messages/${message.id}`)
-      setMessages((current) => current.map((item) => item.id === message.id ? {
-        ...item, is_deleted: 1, text: 'تم حذف هذه الرسالة', file_url: null, file_name: null, file_type: null,
-      } : item))
-      notify('تم حذف الرسالة')
     } catch (error) {
       notify(errorText(error))
     }
@@ -586,20 +613,18 @@ function App() {
     }
   }
 
-  async function deleteSelectedMessages() {
-    const targets = messages.filter((message) => selectedMessageIds.includes(message.id))
-    for (const message of targets) {
-      try {
-        await api.delete(`/api/admin/messages/${message.id}`)
-        setMessages((current) => current.map((item) => item.id === message.id
-          ? { ...item, is_deleted: 1, text: 'تم حذف هذه الرسالة', file_url: null, file_name: null, file_type: null }
-          : item))
-      } catch (error) {
-        notify(`${message.sender_name}: ${errorText(error)}`)
-      }
+  async function deleteOwnMessage(message) {
+    if (!window.confirm(uiText('حذف هذه الرسالة لدى جميع المشاركين؟', language))) return
+    try {
+      await api.delete(`/api/messages/${message.id}`)
+      setMessages((current) => current.map((item) => String(item.id) === String(message.id) ? {
+        ...item, is_deleted: 1, text: 'تم حذف هذه الرسالة', file_url: null, file_name: null, file_type: null,
+      } : item))
+      await refreshChats()
+      notify(uiText('تم حذف الرسالة من المحادثة', language))
+    } catch (error) {
+      notify(errorText(error))
     }
-    setSelectedMessageIds([])
-    setSelectionMode(false)
   }
 
   async function toggleRecording() {
@@ -654,7 +679,7 @@ function App() {
     }
   }
 
-  function logout() {
+  async function logout() {
     const recorder = mediaRecorder.current
     if (recorder) {
       recorder.onstop = null
@@ -667,7 +692,14 @@ function App() {
     recordingChatId.current = null
     recordingChunks.current = []
     setIsRecording(false)
-    setActiveCall(null)
+    if (activeCall || incomingCall) {
+      const status = incomingCall
+        ? 'declined'
+        : activeCall.direction === 'outgoing' && activeCall.phase === 'ringing'
+          ? 'cancelled'
+          : 'ended'
+      await finishCall(status)
+    }
     setSession('', null)
     setUser(null)
     setSelectedChat(null)
@@ -806,7 +838,7 @@ function App() {
                     className={`chat-row ${selectedChat?.id === chat.id ? 'active' : ''}`}
                     key={chat.id}
                     onContextMenu={(event) => showContextMenu(event, 'chat', chat)}
-                    onClick={() => { setMessages([]); setSelectedChat(chat); setReply(null); setMessageSearch(''); setSelectionMode(false) }}
+                    onClick={() => { setMessages([]); setSelectedChat(chat); setReply(null); setMessageSearch('') }}
                   >
                     <Avatar name={chatTitle(chat, user, language)} avatarUrl={chatAvatar(chat)} group={chat.type === 'group'} onPreview={setLightbox} />
                     <div className="chat-row-copy">
@@ -859,24 +891,19 @@ function App() {
         <section className={`conversation theme-${selectedChat?.chat_theme || 'dark'}`}>
           {selectedChat ? (
             <>
-              <div className="conversation-header">
-                <button type="button" className="icon-button mobile-back" onClick={() => setSelectedChat(null)}><ArrowLeft /></button>
-                <Avatar key={activeConversation.id} name={activeTitle} avatarUrl={chatAvatar(activeConversation)} group={activeConversation.type === 'group'} small onPreview={setLightbox} />
-                <div className="conversation-person">
-                  <strong>{activeTitle}</strong>
-                  <span>{typing ? uiText('يكتب الآن…', language) : activeConversation.type === 'group'
-                    ? `${activeConversation.member_count || 0} ${language === 'en' ? 'members' : 'أعضاء'}`
-                    : activeConversation.peer_is_online
-                      ? uiText('متصل الآن', language)
-                      : `${uiText('آخر ظهور', language)} ${formatTime(activeConversation.peer_last_seen, language) || uiText('غير متاح', language)}`}</span>
-                </div>
-                <div className="header-actions">
-                  <button type="button" className="icon-button" title={uiText('مكالمة فيديو', language)} onClick={() => startCall(activeConversation, 'video')}><Video /></button>
-                  <button type="button" className="icon-button" title={uiText('مكالمة صوتية', language)} onClick={() => startCall(activeConversation, 'audio')}><Phone /></button>
-                  <button type="button" className="icon-button" title={uiText('بحث في المحادثة', language)} onClick={() => setShowMessageSearch((value) => !value)}><Search /></button>
-                  <button type="button" className="icon-button" title={uiText('المزيد', language)} onClick={(event) => showContextMenu(event, 'chat', selectedChat)}><MoreVertical /></button>
-                </div>
-              </div>
+              <ChatHeader
+                chat={activeConversation}
+                title={activeTitle}
+                avatarUrl={chatAvatar(activeConversation)}
+                typing={typing}
+                language={language}
+                onBack={() => setSelectedChat(null)}
+                onPreview={setLightbox}
+                onVideoCall={() => startCall(activeConversation, 'video')}
+                onVoiceCall={() => startCall(activeConversation, 'audio')}
+                onSearch={() => setShowMessageSearch((value) => !value)}
+                onMore={(event) => showContextMenu(event, 'chat', selectedChat)}
+              />
 
               {showMessageSearch && (
                 <div className="search-box conversation-search">
@@ -886,102 +913,25 @@ function App() {
                 </div>
               )}
 
-              {selectionMode && (
-                <div className="selection-toolbar">
-                  <span>{language === 'en' ? `Selected ${selectedMessageIds.length} messages` : `تم تحديد ${selectedMessageIds.length} رسالة`}</span>
-                  <button type="button" className="icon-button" disabled={!selectedMessageIds.length} onClick={deleteSelectedMessages}><Trash2 size={17} /></button>
-                  <button type="button" className="icon-button" onClick={() => { setSelectionMode(false); setSelectedMessageIds([]) }}><X size={18} /></button>
-                </div>
-              )}
-
-              {activeCall && (
-                <div className="call-banner active-call-banner">
-                  <span>
-                    {activeCall.type === 'video' ? <Video size={14} /> : <Phone size={14} />}
-                    {' '}{activeCall.chatName} · {language === 'en' ? 'Call logged (WebRTC media pending)' : 'تم تسجيل المكالمة (بث الصوت/الفيديو قيد التطوير)'}
-                  </span>
-                  <button type="button" className="call-end-btn" onClick={() => endActiveCall('ended')}>
-                    {language === 'en' ? 'End' : 'إنهاء'}
-                  </button>
-                </div>
-              )}
-
-              <div
-                className="message-area"
-                onContextMenu={(event) => {
-                  if (!event.target.closest('.message-bubble, button, a, input')) showContextMenu(event, 'background', selectedChat)
+              <MessageArea
+                messages={visibleMessages}
+                allMessages={messages}
+                chat={activeConversation}
+                currentUserId={currentUserId}
+                language={language}
+                messagesEndRef={messagesEnd}
+                onContextMenuMessage={(event, message) => showContextMenu(event, 'message', message)}
+                onContextMenuBackground={(event) => showContextMenu(event, 'background', selectedChat)}
+                onReply={setReply}
+                onReport={reportMessage}
+                onReact={reactToMessage}
+                onPreview={setLightbox}
+                onTouchStart={(event) => { touchStartX.current = event.touches[0].clientX }}
+                onTouchEnd={(event, message) => {
+                  if (touchStartX.current !== null && Math.abs(event.changedTouches[0].clientX - touchStartX.current) > 65) setReply(message)
+                  touchStartX.current = null
                 }}
-              >
-                <div className="encryption-note"><span>🛡️</span> {uiText('الحسابات محمية بكلمة مرور وتأكيد البريد الإلكتروني', language)}</div>
-                <div className="date-pill">{uiText('اليوم', language)}</div>
-                {visibleMessages.map((message) => {
-                  const isMine = String(message.sender_id) === String(currentUserId)
-                  return (
-                    <div
-                      className={`message-line ${isMine ? 'outgoing' : 'incoming'} ${selectedMessageIds.includes(message.id) ? 'message-selected' : ''}`}
-                      key={message.id}
-                      onContextMenu={(event) => showContextMenu(event, 'message', message)}
-                      onClick={() => selectionMode && setSelectedMessageIds((ids) =>
-                        ids.includes(message.id) ? ids.filter((id) => id !== message.id) : [...ids, message.id])}
-                      onTouchStart={(event) => { touchStartX.current = event.touches[0].clientX }}
-                      onTouchEnd={(event) => {
-                        if (touchStartX.current !== null && Math.abs(event.changedTouches[0].clientX - touchStartX.current) > 65) setReply(message)
-                        touchStartX.current = null
-                      }}
-                    >
-                      <article className={`message-bubble ${isMine ? 'mine' : ''}`}>
-                        {!isMine && activeConversation.type === 'group' && (
-                          <Avatar name={message.sender_name} avatarUrl={message.sender_avatar_url} small onPreview={setLightbox} />
-                        )}
-                        {message.reply_to && (() => {
-                          const quoted = messages.find((item) => Number(item.id) === Number(message.reply_to))
-                          return (
-                            <div className="reply-quote">
-                              <strong>{quoted?.sender_name || uiText('رسالة سابقة', language)}</strong>
-                              <span>{quoted?.text || quoted?.file_name || uiText('مرفق', language)}</span>
-                            </div>
-                          )
-                        })()}
-                        {message.is_deleted ? <p className="deleted-message">{uiText(message.text, language)}</p> : message.file_url && (
-                          <AttachmentMessage message={message} onPreview={setLightbox} />
-                        )}
-                        {!message.is_deleted && message.text && <MessageText text={message.text} />}
-                        {(message.pinned || message.starred) && (
-                          <div className="message-flags">
-                            {message.pinned && <span><Pin size={12} /> {language === 'en' ? 'Pinned' : 'مثبتة'}</span>}
-                            {message.starred && <span><Bookmark size={12} /> {language === 'en' ? 'Starred' : 'مميزة'}</span>}
-                          </div>
-                        )}
-                        <footer>
-                          <time>{formatTime(message.created_at, language)}</time>
-                          {isMine && <StatusMark status={message.status} />}
-                          <button type="button" className="message-action" title={uiText('رد', language)} onClick={() => setReply(message)}><Reply size={14} /></button>
-                          {!isMine && <button type="button" className="message-action" title={uiText('الإبلاغ عن الرسالة', language)} onClick={() => reportMessage(message)}><Flag size={14} /></button>}
-                          <button type="button" className="message-action" title={uiText('خيارات الرسالة', language)} onClick={(event) => showContextMenu(event, 'message', message)}><MoreVertical size={14} /></button>
-                        </footer>
-                        {message.reactions?.length > 0 && (
-                          <div className="reaction-list">
-                            {[...new Set(message.reactions.map((reaction) => reaction.emoji))].map((emoji) => {
-                              const reactions = message.reactions.filter((reaction) => reaction.emoji === emoji)
-                              return (
-                                <button
-                                  type="button"
-                                  key={emoji}
-                                  onClick={() => reactToMessage(message, emoji)}
-                                  className={reactions.some((reaction) => Number(reaction.userId ?? reaction.user_id) === Number(user.id)) ? 'reacted' : ''}
-                                >
-                                  {emoji} {reactions.length}
-                                </button>
-                              )
-                            })}
-                          </div>
-                        )}
-                      </article>
-                    </div>
-                  )
-                })}
-                <div ref={messagesEnd} />
-              </div>
+              />
 
               {reply && (
                 <div className="reply-bar">
@@ -1018,7 +968,6 @@ function App() {
 
       <ContextMenu
         contextMenu={contextMenu}
-        user={user}
         currentUserId={currentUserId}
         language={language}
         onClose={() => setContextMenu(null)}
@@ -1028,11 +977,7 @@ function App() {
         onCopy={copyMessage}
         onForward={setForwardingMessage}
         onToggleFlag={toggleMessageFlag}
-        onStartSelect={(id) => {
-          setSelectionMode(true)
-          setSelectedMessageIds((ids) => id ? (ids.includes(id) ? ids : [...ids, id]) : [])
-        }}
-        onDeleteMessage={deleteMessage}
+        onDeleteOwnMessage={deleteOwnMessage}
         onCloseChat={() => { setSelectedChat(null); setMessages([]) }}
         onShowChatInfo={showChatInfo}
         onShowMessageSearch={() => setShowMessageSearch(true)}
@@ -1149,6 +1094,24 @@ function App() {
           <img src={resolveAssetUrl(lightbox)} alt="الصورة الشخصية" onClick={(event) => event.stopPropagation()} />
         </div>
       )}
+
+      <CallOverlay
+        incomingCall={incomingCall}
+        activeCall={activeCall}
+        localStream={localStream}
+        remoteStream={remoteStream}
+        muted={muted}
+        cameraEnabled={cameraEnabled}
+        elapsedSeconds={elapsedSeconds}
+        language={language}
+        onAccept={acceptCall}
+        onReject={rejectCall}
+        onHangup={() => finishCall(
+          activeCall?.direction === 'outgoing' && activeCall.phase === 'ringing' ? 'cancelled' : 'ended',
+        )}
+        onToggleMute={toggleMute}
+        onToggleCamera={toggleCamera}
+      />
 
       {toast && <div className="toast">{toast}</div>}
     </div>

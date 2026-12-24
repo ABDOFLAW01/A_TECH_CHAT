@@ -7,11 +7,31 @@ const { decorateMessage, MESSAGE_REACTIONS, now } = require('./utils');
 function setupSocket(io) {
   const activeSocketCounts = new Map();
 
+  async function getUnreadCount(chatId, userId) {
+    const preference = await get(
+      'SELECT cleared_before FROM chat_preferences WHERE chat_id=? AND user_id=?',
+      [chatId, userId],
+    );
+    const unread = await get(
+      `SELECT COUNT(*) AS count FROM messages
+       WHERE chat_id=? AND sender_id!=? AND status!='seen' AND is_deleted=0
+         AND (? IS NULL OR created_at>?)`,
+      [chatId, userId, preference?.cleared_before || null, preference?.cleared_before || null],
+    );
+    return Number(unread?.count || 0);
+  }
+
   async function broadcastNewMessage(chatId, message) {
     const conversationId = Number(chatId);
     const decorated = decorateMessage(message);
     const recipients = await all(
-      'SELECT user_id FROM chat_members WHERE chat_id=? AND user_id!=?',
+      `SELECT cm.user_id,
+         (SELECT COUNT(*) FROM messages unread
+          LEFT JOIN chat_preferences pref ON pref.chat_id=unread.chat_id AND pref.user_id=cm.user_id
+          WHERE unread.chat_id=cm.chat_id AND unread.sender_id!=cm.user_id
+            AND unread.status!='seen' AND unread.is_deleted=0
+            AND (pref.cleared_before IS NULL OR unread.created_at>pref.cleared_before)) AS unread_count
+       FROM chat_members cm WHERE cm.chat_id=? AND cm.user_id!=?`,
       [conversationId, Number(decorated.sender_id)],
     );
     io.to(`chat:${conversationId}`).emit('new_message', decorated);
@@ -23,7 +43,10 @@ function setupSocket(io) {
       sender_id: Number(decorated.sender_id),
     };
     for (const recipient of recipients) {
-      io.to(String(recipient.user_id)).emit('conversation_updated', summary);
+      io.to(String(recipient.user_id)).emit('conversation_updated', {
+        ...summary,
+        unread_count: Number(recipient.unread_count || 0),
+      });
     }
   }
 
@@ -108,19 +131,27 @@ function setupSocket(io) {
       io.emit('online_status', { userId: socket.userId, isOnline: true });
     }
 
-    const joinConversation = async (payload) => {
+    const joinConversation = async (payload, acknowledge) => {
+      const respond = typeof acknowledge === 'function' ? acknowledge : () => {};
       const rawConversationId = payload && typeof payload === 'object'
         ? payload.conversationId ?? payload.chatId
         : payload;
       const chatId = Number(rawConversationId);
-      if (!Number.isSafeInteger(chatId) || chatId <= 0) return;
+      if (!Number.isSafeInteger(chatId) || chatId <= 0) {
+        respond({ joined: false });
+        return;
+      }
       const member = await get(
         'SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?',
         [chatId, socket.userId],
       );
       const user = await get('SELECT role,role_frozen FROM users WHERE id=?', [socket.userId]);
-      if (!member && (!user || user.role_frozen || roleLevel(user.role) < 1)) return;
+      if (!member && (!user || user.role_frozen || roleLevel(user.role) < 1)) {
+        respond({ joined: false });
+        return;
+      }
       socket.join(`chat:${chatId}`);
+      respond({ joined: true });
     };
     socket.on('join_conversation', joinConversation);
     socket.on('join_room', joinConversation);
@@ -229,10 +260,45 @@ function setupSocket(io) {
         "UPDATE messages SET status='seen',seen_at=COALESCE(seen_at,?) WHERE id=? AND chat_id=?",
         [now(), numericMessageId, numericChatId],
       );
+      io.to(String(socket.userId)).emit('chat_unread_count', {
+        chatId: numericChatId,
+        unreadCount: await getUnreadCount(numericChatId, socket.userId),
+      });
       io.to(`chat:${numericChatId}`).emit('message_seen', {
         chatId: numericChatId,
         messageId: numericMessageId,
         userId: socket.userId,
+      });
+    });
+
+    socket.on('call_signal', async ({ callId, signalType, payload } = {}) => {
+      const numericCallId = Number(callId);
+      if (!Number.isSafeInteger(numericCallId) || numericCallId <= 0 ||
+          !['offer', 'answer', 'ice-candidate'].includes(signalType) ||
+          !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        return;
+      }
+      if (JSON.stringify(payload).length > 16000) return;
+      const call = await get('SELECT chat_id,status FROM calls WHERE id=?', [numericCallId]);
+      if (!call || !['ringing', 'answered'].includes(call.status)) return;
+      const chat = await get('SELECT type FROM chats WHERE id=?', [call.chat_id]);
+      if (chat?.type !== 'direct') return;
+      const member = await get(
+        'SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?',
+        [call.chat_id, socket.userId],
+      );
+      if (!member) return;
+      const recipients = await all(
+        'SELECT user_id FROM chat_members WHERE chat_id=? AND user_id!=?',
+        [call.chat_id, socket.userId],
+      );
+      if (recipients.length !== 1) return;
+      io.to(String(recipients[0].user_id)).emit('call_signal', {
+        callId: numericCallId,
+        chatId: call.chat_id,
+        fromUserId: socket.userId,
+        signalType,
+        payload,
       });
     });
 

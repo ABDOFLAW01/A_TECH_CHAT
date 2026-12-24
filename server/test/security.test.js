@@ -23,6 +23,7 @@ const {
 let baseUrl = '';
 let userAToken = '';
 let userBToken = '';
+let supervisorToken = '';
 let userAId = 0;
 let userBId = 0;
 let chatId = 0;
@@ -45,10 +46,15 @@ test.before(async () => {
     "INSERT INTO users(name,email,password_hash,email_verified,is_active,role,created_at) VALUES(?,?,?,1,1,'user',?)",
     ['Charlie', 'charlie@test.local', hash, now],
   );
+  const supervisor = await run(
+    "INSERT INTO users(name,email,password_hash,email_verified,is_active,role,created_at) VALUES(?,?,?,1,1,'supervisor',?)",
+    ['Supervisor', 'supervisor@test.local', hash, now],
+  );
   userAId = a.id;
   userBId = b.id;
   userAToken = signToken({ id: a.id, email: 'alice@test.local' });
   userBToken = signToken({ id: b.id, email: 'bob@test.local' });
+  supervisorToken = signToken({ id: supervisor.id, email: 'supervisor@test.local' });
 
   const chat = await run(
     "INSERT INTO chats(type,created_by,created_at,direct_key) VALUES('direct',?,?,?)",
@@ -165,6 +171,147 @@ test('messages enforce length limit and same-chat replyTo validation', async () 
   assert.equal(crossChatReply.status, 400);
 });
 
+test('direct chats return the other participant and messages through the REST contract', async () => {
+  const repeatedChat = await fetch(`${baseUrl}/api/chats/direct`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userAToken}` },
+    body: JSON.stringify({ userId: userBId }),
+  });
+  assert.equal(repeatedChat.status, 200);
+  assert.equal((await repeatedChat.json()).chat.id, chatId);
+
+  const sent = await fetch(`${baseUrl}/api/chats/${chatId}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userAToken}` },
+    body: JSON.stringify({ text: 'Realtime contract check' }),
+  });
+  assert.equal(sent.status, 201);
+  const { message } = await sent.json();
+
+  const [aliceResponse, bobResponse] = await Promise.all([
+    fetch(`${baseUrl}/api/chats`, { headers: { Authorization: `Bearer ${userAToken}` } }),
+    fetch(`${baseUrl}/api/chats`, { headers: { Authorization: `Bearer ${userBToken}` } }),
+  ]);
+  const [aliceChats, bobChats] = await Promise.all([
+    aliceResponse.json(),
+    bobResponse.json(),
+  ]);
+  const aliceChat = aliceChats.chats.find((chat) => chat.id === chatId);
+  const bobChat = bobChats.chats.find((chat) => chat.id === chatId);
+
+  assert.equal(aliceChat.peer_id, userBId);
+  assert.equal(aliceChat.peer_name, 'Bob');
+  assert.equal(bobChat.peer_id, userAId);
+  assert.equal(bobChat.peer_name, 'Alice');
+  assert.equal(aliceChat.last_message, 'Realtime contract check');
+  assert.equal(bobChat.last_message, 'Realtime contract check');
+
+  const seenResponse = await fetch(`${baseUrl}/api/chats/${chatId}/seen`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${userBToken}` },
+  });
+  assert.equal(seenResponse.status, 200);
+  assert.ok((await seenResponse.json()).messageIds.includes(message.id));
+
+  const nonMemberSeen = await fetch(`${baseUrl}/api/chats/${otherChatId}/seen`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${userAToken}` },
+  });
+  assert.equal(nonMemberSeen.status, 403);
+
+  const readMessagesResponse = await fetch(`${baseUrl}/api/chats/${chatId}/messages`, {
+    headers: { Authorization: `Bearer ${userAToken}` },
+  });
+  const readMessages = await readMessagesResponse.json();
+  assert.equal(readMessages.messages.find((item) => item.id === message.id).status, 'seen');
+});
+
+test('admin chat review is rank-gated and message deletion is only available to admins', async () => {
+  const denied = await fetch(`${baseUrl}/api/admin/chats`, {
+    headers: { Authorization: `Bearer ${userAToken}` },
+  });
+  assert.equal(denied.status, 403);
+
+  const directoryResponse = await fetch(`${baseUrl}/api/admin/chats?search=alice`, {
+    headers: { Authorization: `Bearer ${supervisorToken}` },
+  });
+  assert.equal(directoryResponse.status, 200);
+  const directory = await directoryResponse.json();
+  assert.ok(directory.chats.some((chat) => chat.id === chatId));
+  assert.ok(directory.chats.find((chat) => chat.id === chatId).participants.includes('Alice'));
+
+  const messagesResponse = await fetch(
+    `${baseUrl}/api/admin/chats/${chatId}/messages?search=Realtime%20contract`,
+    { headers: { Authorization: `Bearer ${supervisorToken}` } },
+  );
+  assert.equal(messagesResponse.status, 200);
+  const { messages } = await messagesResponse.json();
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].text, 'Realtime contract check');
+
+  const publicDelete = await fetch(`${baseUrl}/api/messages/${messages[0].id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${userBToken}` },
+  });
+  assert.equal(publicDelete.status, 403);
+
+  const adminDelete = await fetch(`${baseUrl}/api/admin/messages/${messages[0].id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${supervisorToken}` },
+  });
+  assert.equal(adminDelete.status, 200);
+});
+
+test('members can delete their own messages of any age, but not another member’s', async () => {
+  const sentResponse = await fetch(`${baseUrl}/api/chats/${chatId}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userAToken}` },
+    body: JSON.stringify({ text: 'Owner deletion check' }),
+  });
+  assert.equal(sentResponse.status, 201);
+  const { message } = await sentResponse.json();
+
+  const forbidden = await fetch(`${baseUrl}/api/messages/${message.id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${userBToken}` },
+  });
+  assert.equal(forbidden.status, 403);
+
+  const deleted = await fetch(`${baseUrl}/api/messages/${message.id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${userAToken}` },
+  });
+  assert.equal(deleted.status, 200);
+
+  const messagesResponse = await fetch(`${baseUrl}/api/chats/${chatId}/messages`, {
+    headers: { Authorization: `Bearer ${userBToken}` },
+  });
+  const { messages } = await messagesResponse.json();
+  const deletedMessage = messages.find((item) => item.id === message.id);
+  assert.equal(deletedMessage.is_deleted, 1);
+  assert.equal(deletedMessage.text, 'تم حذف هذه الرسالة');
+
+  const oldMessage = await run(
+    'INSERT INTO messages(chat_id,sender_id,text,status,created_at) VALUES(?,?,?,?,?)',
+    [chatId, userAId, 'Expired deletion check', 'sent', new Date(Date.now() - 49 * 60 * 60 * 1000).toISOString()],
+  );
+  const oldDelete = await fetch(`${baseUrl}/api/messages/${oldMessage.id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${userAToken}` },
+  });
+  assert.equal(oldDelete.status, 200);
+  const oldMessageResponse = await fetch(`${baseUrl}/api/chats/${chatId}/messages`, {
+    headers: { Authorization: `Bearer ${userBToken}` },
+  });
+  const oldMessages = await oldMessageResponse.json();
+  assert.equal(oldMessages.messages.find((item) => item.id === oldMessage.id).is_deleted, 1);
+  const bobChatsResponse = await fetch(`${baseUrl}/api/chats`, {
+    headers: { Authorization: `Bearer ${userBToken}` },
+  });
+  const bobChats = await bobChatsResponse.json();
+  assert.equal(bobChats.chats.find((chat) => chat.id === chatId).unread_count, 0);
+});
+
 test('statuses, communities, and calls endpoints work end-to-end', async () => {
   const statusRes = await fetch(`${baseUrl}/api/statuses`, {
     method: 'POST',
@@ -182,6 +329,28 @@ test('statuses, communities, and calls endpoints work end-to-end', async () => {
   const viewed = await viewRes.json();
   assert.equal(viewed.viewsCount, 1);
 
+  const memberStatusAdmin = await fetch(`${baseUrl}/api/admin/statuses`, {
+    headers: { Authorization: `Bearer ${userAToken}` },
+  });
+  assert.equal(memberStatusAdmin.status, 403);
+  const adminStatusesResponse = await fetch(`${baseUrl}/api/admin/statuses`, {
+    headers: { Authorization: `Bearer ${supervisorToken}` },
+  });
+  assert.equal(adminStatusesResponse.status, 200);
+  const adminStatuses = await adminStatusesResponse.json();
+  assert.ok(adminStatuses.statuses.some((entry) => entry.id === status.id));
+
+  const memberDeleteStatus = await fetch(`${baseUrl}/api/statuses/${status.id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${userBToken}` },
+  });
+  assert.equal(memberDeleteStatus.status, 403);
+  const adminDeleteStatus = await fetch(`${baseUrl}/api/admin/statuses/${status.id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${supervisorToken}` },
+  });
+  assert.equal(adminDeleteStatus.status, 200);
+
   const commRes = await fetch(`${baseUrl}/api/communities`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userAToken}` },
@@ -196,6 +365,14 @@ test('statuses, communities, and calls endpoints work end-to-end', async () => {
     body: JSON.stringify({ name: 'Announcements Group' }),
   });
   assert.equal(groupRes.status, 201);
+  const { chat: communityChat } = await groupRes.json();
+
+  const groupCallRes = await fetch(`${baseUrl}/api/calls`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userAToken}` },
+    body: JSON.stringify({ chatId: communityChat.id, type: 'audio' }),
+  });
+  assert.equal(groupCallRes.status, 400);
 
   const callRes = await fetch(`${baseUrl}/api/calls`, {
     method: 'POST',
@@ -204,6 +381,48 @@ test('statuses, communities, and calls endpoints work end-to-end', async () => {
   });
   assert.equal(callRes.status, 201);
   const { call } = await callRes.json();
+
+  const unauthenticatedIceConfig = await fetch(`${baseUrl}/api/calls/ice-config`);
+  assert.equal(unauthenticatedIceConfig.status, 401);
+  const iceConfigResponse = await fetch(`${baseUrl}/api/calls/ice-config`, {
+    headers: { Authorization: `Bearer ${userAToken}` },
+  });
+  assert.equal(iceConfigResponse.status, 200);
+  assert.equal(iceConfigResponse.headers.get('cache-control'), 'no-store');
+  const iceConfig = await iceConfigResponse.json();
+  assert.ok(Array.isArray(iceConfig.iceServers) && iceConfig.iceServers.length > 0);
+  assert.ok(iceConfig.iceServers.every((server) => server.urls));
+  assert.equal(JSON.stringify(iceConfig).includes('TURN_SHARED_SECRET'), false);
+
+  const callerAnswerRes = await fetch(`${baseUrl}/api/calls/${call.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userAToken}` },
+    body: JSON.stringify({ status: 'answered' }),
+  });
+  assert.equal(callerAnswerRes.status, 403);
+  const calleeAnswerRes = await fetch(`${baseUrl}/api/calls/${call.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userBToken}` },
+    body: JSON.stringify({ status: 'answered' }),
+  });
+  assert.equal(calleeAnswerRes.status, 200);
+  const calleeDeclineAfterAnswer = await fetch(`${baseUrl}/api/calls/${call.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userBToken}` },
+    body: JSON.stringify({ status: 'declined' }),
+  });
+  assert.equal(calleeDeclineAfterAnswer.status, 409);
+
+  const memberCallsAdmin = await fetch(`${baseUrl}/api/admin/calls`, {
+    headers: { Authorization: `Bearer ${userAToken}` },
+  });
+  assert.equal(memberCallsAdmin.status, 403);
+  const adminCallsResponse = await fetch(`${baseUrl}/api/admin/calls`, {
+    headers: { Authorization: `Bearer ${supervisorToken}` },
+  });
+  assert.equal(adminCallsResponse.status, 200);
+  const adminCalls = await adminCallsResponse.json();
+  assert.ok(adminCalls.calls.some((entry) => entry.id === call.id && entry.caller_name === 'Alice'));
 
   const endCallRes = await fetch(`${baseUrl}/api/calls/${call.id}`, {
     method: 'PATCH',

@@ -465,6 +465,21 @@
 .admin-sections button { min-height: 42px; padding: 7px 13px; border: 0; border-bottom: 2px solid transparent; white-space: nowrap; color: var(--muted); background: transparent; }
 .admin-sections button.selected { border-bottom-color: var(--green); color: var(--green); }
 .admin-dashboard .admin-content { flex: 1; overflow: hidden; }
+.admin-chat-review { height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(210px, .75fr) minmax(0, 1.4fr); gap: 12px; }
+.admin-chat-directory, .admin-chat-transcript { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.admin-chat-list, .admin-message-list { min-height: 0; flex: 1; overflow-y: auto; }
+.admin-chat-entry { width: 100%; min-height: 68px; padding: 9px 10px; border: 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; color: var(--text); background: transparent; text-align: start; }
+.admin-chat-entry:hover, .admin-chat-entry.selected { background: var(--surface-alt); }
+.admin-chat-entry strong, .admin-chat-entry span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-chat-entry strong { font-size: 12px; }
+.admin-chat-entry span, .admin-chat-entry small { color: var(--muted); font-size: 10px; }
+.admin-chat-transcript { padding-inline-start: 10px; border-inline-start: 1px solid var(--line); }
+.admin-message-record { position: relative; margin: 7px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-alt); overflow-wrap: anywhere; }
+.admin-message-record > header { margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.admin-message-record > header strong { font-size: 11px; }
+.admin-message-record > header time { color: var(--muted); font-size: 9px; }
+.admin-message-record .message-text { margin: 4px 0; white-space: pre-wrap; font-size: 12px; }
+.admin-message-delete { min-height: 29px; margin-top: 7px; padding: 4px 9px; display: inline-flex; align-items: center; gap: 5px; font-size: 10px; }
 .admin-section-heading { min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .admin-section-heading h3 { margin: 5px 0; display: flex; align-items: center; gap: 8px; font-size: 16px; }
 .admin-section-heading span { color: var(--muted); font-size: 11px; }
@@ -474,6 +489,12 @@
 .admin-record small { color: var(--muted); font-size: 10px; }
 .admin-record-actions { margin-top: 8px; display: flex; gap: 7px; }
 .admin-record-actions .secondary-button { min-height: 31px; padding: 4px 10px; }
+.admin-status-header { display: flex; align-items: center; gap: 9px; }
+.admin-status-header > div { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.admin-status-header small, .admin-status-views { color: var(--muted); font-size: 10px; }
+.admin-status-media { display: block; max-width: min(100%, 360px); max-height: 280px; margin: 8px 0; border-radius: 8px; object-fit: contain; background: #000; }
+.admin-call-record > strong { display: block; }
+.admin-call-record p { color: var(--text); }
 .moderator-record { display: flex; align-items: center; gap: 12px; }
 .moderator-record > div { flex: 1; display: flex; flex-direction: column; }
 .moderator-record small, .moderator-record > span { color: var(--muted); font-size: 11px; }
@@ -585,6 +606,18 @@
   .admin-user { gap: 5px; }
   .admin-user select { max-width: 92px; }
   .founder-protected { display: none; }
+  .admin-chat-review { grid-template-columns: minmax(130px, .7fr) minmax(0, 1.3fr); gap: 7px; }
+  .admin-chat-transcript { padding-inline-start: 7px; }
+}
+@media (max-width: 560px) {
+  .admin-chat-review { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(110px, 30%) minmax(0, 1fr); gap: 6px; }
+  .admin-chat-directory { padding-bottom: 5px; border-bottom: 1px solid var(--line); }
+  .admin-chat-transcript { padding-inline-start: 0; border-inline-start: 0; }
+  .call-overlay-backdrop { padding: 10px; }
+  .call-overlay { min-height: 360px; }
+  .video-call-backdrop { padding: 0; }
+  .video-call-overlay { width: 100vw; height: 100vh; max-height: 100vh; border: 0; border-radius: 0; }
+  .call-local-video { top: 12px; inset-inline-end: 12px; width: 120px; }
 }
 @media (min-width: 801px) and (max-width: 1050px) {
   .messenger { grid-template-columns: 64px minmax(280px, 36%) minmax(0, 1fr); }
@@ -612,10 +645,35 @@
 .active-call-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #075e54; color: #fff; padding: 8px 14px; font-size: 12px; }
 .active-call-banner span { display: inline-flex; align-items: center; gap: 6px; }
 .call-end-btn { padding: 5px 14px; border: 0; border-radius: 16px; background: #ef4444; color: #fff; font-weight: 700; cursor: pointer; }
+.call-overlay-backdrop { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 18px; background: #061014e8; }
+.call-overlay { width: min(94vw, 430px); min-height: 390px; padding: 32px 22px 26px; border: 1px solid #ffffff1a; border-radius: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #f4f7f8; background: #142329; box-shadow: 0 24px 80px #0009; }
+.call-avatar { width: 108px; height: 108px; margin-bottom: 16px; }
+.call-overlay h2 { margin: 0; font-size: 21px; text-align: center; }
+.call-phase { min-height: 24px; margin: 9px 0 28px; display: flex; align-items: center; justify-content: center; gap: 7px; color: #c4d2d7; }
+.call-controls { width: 100%; display: flex; align-items: center; justify-content: center; gap: 20px; }
+.call-control { min-width: 76px; min-height: 72px; padding: 9px 10px; border: 0; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; color: #eef4f5; background: #27383f; cursor: pointer; }
+.call-control span { font-size: 11px; }
+.call-control.control-active { background: #46575e; }
+.call-control.reject-call { background: #d53943; }
+.call-control.accept-call { background: #1baf61; }
+.video-call-backdrop { padding: 24px; }
+.video-call-overlay { width: min(96vw, 1000px); height: min(90vh, 720px); min-height: 460px; padding: 12px; position: relative; overflow: hidden; background: #0c1519; }
+.call-video-stage { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, #21343c, #091114 72%); }
+.call-remote-video { width: 100%; height: 100%; object-fit: cover; background: #091114; }
+.call-video-placeholder { width: 110px; height: 110px; }
+.call-local-video { position: absolute; top: 16px; inset-inline-end: 16px; width: min(24vw, 190px); aspect-ratio: 4 / 3; border: 1px solid #ffffff80; border-radius: 12px; object-fit: cover; background: #17252a; box-shadow: 0 5px 20px #0008; }
+.video-call-overlay > h2, .video-call-overlay > .call-phase, .video-call-overlay > .call-controls { z-index: 1; }
+.video-call-overlay > h2 { margin-top: auto; padding: 7px 14px; border-radius: 18px; background: #0008; }
+.video-call-overlay > .call-phase { margin: 5px 0 8px; padding: 4px 12px; border-radius: 18px; background: #0008; }
+.video-call-overlay > .call-controls { width: auto; padding: 8px 14px; border-radius: 22px; background: #111b20d9; }
+.call-remote-audio { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .status-preview { width: 100%; border-radius: 12px; padding: 20px; min-height: 180px; display: grid; place-items: center; border: 0; }
 .status-preview textarea { width: 100%; min-height: 120px; border: 0; outline: 0; resize: none; background: transparent; color: #fff; font-size: 20px; font-weight: 600; text-align: center; }
 .status-preview textarea::placeholder { color: #ffffffaa; }
-.file-pick-button { text-align: center; padding: 10px; cursor: pointer; border-radius: 8px; }
+.status-media-picker { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.file-pick-button { min-width: 0; flex: 1; display: flex; justify-content: center; text-align: center; padding: 10px; cursor: pointer; border-radius: 8px; }
+.status-media-name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-media-remove { flex: 0 0 auto; }
 .status-viewer { width: min(94vw, 440px); max-height: 88vh; border-radius: 16px; overflow: hidden; color: #fff; display: flex; flex-direction: column; box-shadow: 0 20px 60px #000a; }
 .status-viewer-header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: #0004; }
 .status-viewer-header > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }

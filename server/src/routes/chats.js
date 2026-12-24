@@ -8,7 +8,9 @@ const { all, get, run } = require('../db');
 const { authMiddleware } = require('../middleware');
 const { roleLevel } = require('../roles');
 const { upload } = require('../upload');
-const { decorateChat, decorateMessage, now, signUploadUrl } = require('../utils');
+const {
+  decorateChat, decorateMessage, now, safeUnlinkUpload, signUploadUrl,
+} = require('../utils');
 
 function createChatsRouter({ broadcastNewMessage, toggleMessageReaction, io }) {
   const router = express.Router();
@@ -203,7 +205,7 @@ function createChatsRouter({ broadcastNewMessage, toggleMessageReaction, io }) {
           ORDER BY m.id DESC LIMIT 1) AS last_message_time,
         (SELECT COUNT(*) FROM chat_members cm WHERE cm.chat_id=c.id) AS member_count,
         (SELECT COUNT(*) FROM messages unread WHERE unread.chat_id=c.id
-          AND unread.sender_id!=? AND unread.status!='seen'
+          AND unread.sender_id!=? AND unread.status!='seen' AND unread.is_deleted=0
           AND (pref.cleared_before IS NULL OR unread.created_at>pref.cleared_before)) AS unread_count,
         peer.id AS peer_id,
         peer.name AS peer_name,
@@ -275,6 +277,74 @@ function createChatsRouter({ broadcastNewMessage, toggleMessageReaction, io }) {
         starred: flagsByMessage.get(message.id)?.includes('star') || false,
       })),
     });
+  });
+
+  router.post('/api/chats/:chatId/seen', authMiddleware, async (req, res) => {
+    const chatId = Number(req.params.chatId);
+    if (!Number.isSafeInteger(chatId) || chatId <= 0) {
+      return res.status(400).json({ error: 'معرّف المحادثة غير صالح' });
+    }
+    const member = await get(
+      'SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?',
+      [chatId, req.userId],
+    );
+    if (!member) return res.status(403).json({ error: 'ليس لديك وصول لهذه المحادثة' });
+    const preference = await get(
+      'SELECT cleared_before FROM chat_preferences WHERE chat_id=? AND user_id=?',
+      [chatId, req.userId],
+    );
+    const clearedBefore = preference?.cleared_before || null;
+
+    const unreadMessages = await all(
+      "SELECT id FROM messages WHERE chat_id=? AND sender_id!=? AND status!='seen' AND is_deleted=0 AND (? IS NULL OR created_at>?)",
+      [chatId, req.userId, clearedBefore, clearedBefore],
+    );
+    if (unreadMessages.length) {
+      const readAt = now();
+      await run(
+        "UPDATE messages SET status='seen',seen_at=COALESCE(seen_at,?) WHERE chat_id=? AND sender_id!=? AND status!='seen' AND is_deleted=0 AND (? IS NULL OR created_at>?)",
+        [readAt, chatId, req.userId, clearedBefore, clearedBefore],
+      );
+      for (const message of unreadMessages) {
+        io.to(`chat:${chatId}`).emit('message_seen', {
+          chatId,
+          messageId: message.id,
+          userId: req.userId,
+        });
+      }
+    }
+    io.to(String(req.userId)).emit('chat_unread_count', { chatId, unreadCount: 0 });
+    res.json({ ok: true, messageIds: unreadMessages.map((message) => message.id) });
+  });
+
+  router.delete('/api/messages/:messageId', authMiddleware, async (req, res) => {
+    const messageId = Number(req.params.messageId);
+    if (!Number.isSafeInteger(messageId) || messageId <= 0) {
+      return res.status(400).json({ error: 'معرّف الرسالة غير صالح' });
+    }
+    const message = await get('SELECT * FROM messages WHERE id=?', [messageId]);
+    if (!message) return res.status(404).json({ error: 'الرسالة غير موجودة' });
+    if (message.sender_id !== req.userId) {
+      return res.status(403).json({ error: 'يمكنك حذف رسائلك فقط' });
+    }
+    if (message.is_deleted) return res.status(409).json({ error: 'الرسالة محذوفة بالفعل' });
+    const member = await get(
+      'SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?',
+      [message.chat_id, req.userId],
+    );
+    if (!member) return res.status(403).json({ error: 'ليس لديك وصول لهذه المحادثة' });
+
+    const update = await run(
+      "UPDATE messages SET text='تم حذف هذه الرسالة',file_url=NULL,file_name=NULL,file_type=NULL,is_deleted=1 WHERE id=? AND sender_id=? AND is_deleted=0",
+      [messageId, req.userId],
+    );
+    if (update.changes === 0) return res.status(409).json({ error: 'الرسالة محذوفة بالفعل' });
+    if (message.file_url?.startsWith('/uploads/')) {
+      const references = await get('SELECT COUNT(*) AS count FROM messages WHERE file_url=?', [message.file_url]);
+      if (references.count === 0) safeUnlinkUpload(message.file_url);
+    }
+    io.to(`chat:${message.chat_id}`).emit('message_removed', { messageId });
+    res.json({ ok: true });
   });
 
   router.post('/api/messages/:messageId/reactions', authMiddleware, async (req, res) => {

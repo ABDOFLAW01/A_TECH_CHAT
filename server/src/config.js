@@ -15,9 +15,10 @@ const jwtSecret = rawJwtSecret || crypto.randomBytes(32).toString('hex');
 const usedEphemeralSecret = !rawJwtSecret;
 const jwtExpiresIn = process.env.JWT_EXPIRES_IN || '7d';
 const webAppUrl = process.env.WEB_APP_URL || 'http://localhost:5173';
-const founderEmail = String(process.env.FOUNDER_EMAIL || 'abdoflaw01@gmail.com')
-  .trim()
-  .toLowerCase();
+const founderEmail = String(process.env.FOUNDER_EMAIL || '').trim().toLowerCase();
+if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(founderEmail)) {
+  throw new Error('FOUNDER_EMAIL must be set to a valid email address in server/.env');
+}
 
 const corsOrigins = [...new Set([
   webAppUrl,
@@ -39,6 +40,34 @@ const smtpFrom = String(process.env.SMTP_FROM || '').trim();
 const uploadsDir = path.join(__dirname, '..', 'uploads');
 const maxMessageLength = Number(process.env.MAX_MESSAGE_LENGTH || 4000);
 const uploadUrlTtlSeconds = Number(process.env.UPLOAD_URL_TTL_SECONDS || 24 * 60 * 60);
+const defaultStunUrls = [
+  'stun:stun.l.google.com:19302',
+  'stun:stun1.l.google.com:19302',
+];
+const stunUrls = String(process.env.STUN_URLS || '')
+  .split(',')
+  .map((url) => url.trim())
+  .filter(Boolean);
+const turnUrls = String(process.env.TURN_URLS || '')
+  .split(',')
+  .map((url) => url.trim())
+  .filter(Boolean);
+const turnSharedSecret = String(process.env.TURN_SHARED_SECRET || '').trim();
+const turnCredentialTtlSeconds = Number(process.env.TURN_CREDENTIAL_TTL_SECONDS || 3600);
+
+if (stunUrls.some((url) => !/^stuns?:/i.test(url))) {
+  throw new Error('STUN_URLS must contain only stun: or stuns: URLs');
+}
+if (turnUrls.some((url) => !/^turns?:/i.test(url))) {
+  throw new Error('TURN_URLS must contain only turn: or turns: URLs');
+}
+if (Boolean(turnUrls.length) !== Boolean(turnSharedSecret)) {
+  throw new Error('TURN_URLS and TURN_SHARED_SECRET must be configured together');
+}
+if (!Number.isSafeInteger(turnCredentialTtlSeconds) ||
+    turnCredentialTtlSeconds < 60 || turnCredentialTtlSeconds > 86400) {
+  throw new Error('TURN_CREDENTIAL_TTL_SECONDS must be between 60 and 86400');
+}
 
 module.exports = {
   isProduction,
@@ -58,4 +87,8 @@ module.exports = {
   uploadsDir,
   maxMessageLength,
   uploadUrlTtlSeconds,
+  stunUrls: stunUrls.length ? stunUrls : defaultStunUrls,
+  turnUrls,
+  turnSharedSecret,
+  turnCredentialTtlSeconds,
 };

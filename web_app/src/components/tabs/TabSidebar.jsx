@@ -247,7 +247,12 @@ export default function TabSidebar({
                   type="button"
                   className="icon-button"
                   title={call.type === 'video' ? uiText('مكالمة فيديو', language) : uiText('مكالمة صوتية', language)}
-                  onClick={() => onStartCall({ id: call.chatId, name: call.chatName }, call.type)}
+                  onClick={() => onStartCall({
+                    id: call.chatId,
+                    name: call.chatName,
+                    type: call.chatType,
+                    peerAvatarUrl: call.peerAvatarUrl,
+                  }, call.type)}
                 >
                   {call.type === 'video' ? <Video size={17} /> : <Phone size={17} />}
                 </button>
@@ -282,10 +287,35 @@ export default function TabSidebar({
                 />
               ))}
             </div>
-            <label className="secondary-button file-pick-button">
-              {statusMedia ? statusMedia.name : (language === 'en' ? 'Attach photo or video (optional)' : 'إرفاق صورة أو فيديو (اختياري)')}
-              <input type="file" accept="image/*,video/*" hidden onChange={(event) => setStatusMedia(event.target.files?.[0] || null)} />
-            </label>
+            <div className="status-media-picker">
+              <label className="secondary-button file-pick-button">
+                <span className="status-media-name" title={statusMedia?.name || undefined}>
+                  {statusMedia
+                    ? `${statusMedia.type.startsWith('video/') ? uiText('فيديو', language) : uiText('صورة', language)} · ${statusMedia.name}`
+                    : uiText('إرفاق صورة أو فيديو (اختياري)', language)}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*,video/*"
+                  hidden
+                  onChange={(event) => {
+                    setStatusMedia(event.target.files?.[0] || null)
+                    event.target.value = ''
+                  }}
+                />
+              </label>
+              {statusMedia && (
+                <button
+                  type="button"
+                  className="icon-button status-media-remove"
+                  aria-label={uiText('إزالة المرفق', language)}
+                  title={uiText('إزالة المرفق', language)}
+                  onClick={() => setStatusMedia(null)}
+                >
+                  <X size={16} />
+                </button>
+              )}
+            </div>
             <button type="submit" className="primary-button" disabled={busy || (!statusText.trim() && !statusMedia)}>
               {language === 'en' ? 'Publish status' : 'نشر الحالة'}
             </button>

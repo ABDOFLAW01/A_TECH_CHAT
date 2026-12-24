@@ -17,7 +17,9 @@ Modular Express 5, Socket.io 4, SQLite, and JWT backend for the React web app an
   - `auth.js`, `users.js`, `devices.js`, `chats.js`, `admin.js`
   - `statuses.js` — 24h updates/statuses with views and deletion
   - `communities.js` — communities, membership, and linked group chats
-  - `calls.js` — audio/video call log and real-time call notifications
+  - `calls.js` — call history and real-time one-to-one WebRTC call signaling
+
+The web client supports one-to-one audio/video calls. Signaling is relayed through authenticated Socket.IO; media travels peer-to-peer. STUN servers default to Google's public endpoints. For reliable calls across restrictive networks, configure coturn (or another TURN REST-compatible service) with `TURN_URLS` and its `TURN_SHARED_SECRET`; the server issues user-specific credentials that expire after `TURN_CREDENTIAL_TTL_SECONDS`. Use HTTPS for camera and microphone access. Group calls are not supported yet.
 
 ## Setup
 
@@ -28,7 +30,7 @@ Copy-Item .env.example .env
 npm start
 ```
 
-Configure `JWT_SECRET`, `FOUNDER_EMAIL`, and real SMTP credentials in `server\.env`.
+Configure `JWT_SECRET`, `FOUNDER_EMAIL`, and real SMTP credentials in `server\.env`. TURN is optional, but recommended for production voice/video calls.
 If `JWT_SECRET` is missing in production (`NODE_ENV=production`), startup fails closed; in development an ephemeral random secret is generated per session.
 
 ## Security hardening

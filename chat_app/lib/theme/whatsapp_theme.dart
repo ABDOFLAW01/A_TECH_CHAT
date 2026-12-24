@@ -105,3 +105,10 @@ class WhatsAppColors {
     );
   }
 }
+
+class AvatarSizes {
+  static const double xs = 32.0;
+  static const double sm = 40.0;
+  static const double md = 60.0;
+  static const double lg = 200.0;
+}

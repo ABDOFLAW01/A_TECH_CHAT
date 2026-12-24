@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+process.env.FOUNDER_EMAIL = 'founder@test.local';
 const { FOUNDER_EMAIL, roleLevel, canAssignRole } = require('../src/roles');
 
 test('role levels follow the configured hierarchy', () => {
@@ -23,7 +24,7 @@ test('only the founder can assign founder assistant, never founder', () => {
   const member = { id: 2, role: 'user' };
   assert.equal(canAssignRole(founder, member, 'founder_assistant'), true);
   assert.equal(canAssignRole(founder, member, 'founder'), false);
-  assert.equal(FOUNDER_EMAIL, 'abdoflaw01@gmail.com');
+  assert.equal(FOUNDER_EMAIL, 'founder@test.local');
 });
 
 test('rank changes cannot target oneself or an equal/higher rank', () => {
