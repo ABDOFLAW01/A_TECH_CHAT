@@ -58,8 +58,37 @@ async function issueEmailVerification(user) {
   }
 }
 
+async function issuePasswordReset(user) {
+  if (!emailTransport) {
+    const error = new Error(smtpConfigurationError());
+    error.status = 503;
+    throw error;
+  }
+  const code = crypto.randomInt(100000, 1000000).toString();
+  const contact = `password-reset:${user.email}`;
+  await run('DELETE FROM otp_codes WHERE contact=?', [contact]);
+  await run(
+    'INSERT INTO otp_codes(contact,code,expires_at,attempts,created_at) VALUES(?,?,?,?,?)',
+    [contact, hashOtp(contact, code), new Date(Date.now() + 10 * 60 * 1000).toISOString(), 0, now()],
+  );
+  try {
+    await emailTransport.sendMail({
+      from: smtpFrom || smtpUser,
+      to: user.email,
+      subject: 'A_TECH_CHAT - إعادة تعيين كلمة المرور',
+      text: `رمز إعادة تعيين كلمة المرور هو ${code}. تنتهي صلاحيته خلال 10 دقائق. لا تشارك الرمز مع أحد.`,
+      html: `<div dir="rtl" style="font-family:Arial,sans-serif"><h2>A_TECH_CHAT</h2><p>رمز إعادة تعيين كلمة المرور:</p><strong style="font-size:30px;letter-spacing:8px">${code}</strong><p>ينتهي الرمز خلال 10 دقائق ولا تشاركه مع أحد.</p></div>`,
+    });
+  } catch (error) {
+    await run('DELETE FROM otp_codes WHERE contact=?', [contact]);
+    error.status = 502;
+    throw error;
+  }
+}
+
 module.exports = {
   emailTransport,
   smtpConfigurationError,
   issueEmailVerification,
+  issuePasswordReset,
 };

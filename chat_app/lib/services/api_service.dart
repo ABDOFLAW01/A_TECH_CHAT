@@ -369,6 +369,22 @@ class ApiService {
     connectSocket();
   }
 
+  Future<void> requestPasswordReset(String email) async {
+    await _dio.post('/api/auth/password-reset/request', data: {'email': email});
+  }
+
+  Future<void> confirmPasswordReset({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    await _dio.post('/api/auth/password-reset/confirm', data: {
+      'email': email,
+      'code': code,
+      'newPassword': newPassword,
+    });
+  }
+
   /// Registers ONLY the device public key. Private keys never leave the device.
   Future<void> registerDevice({required String publicKey}) async {
     await _dio.post('/api/devices/register', data: {

@@ -3,7 +3,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { get, run } = require('../db');
 const { FOUNDER_EMAIL } = require('../roles');
-const { emailTransport, smtpConfigurationError, issueEmailVerification } = require('../email');
+const { emailTransport, smtpConfigurationError, issueEmailVerification, issuePasswordReset } = require('../email');
 const { otpRequestLimiter, otpVerifyLimiter, loginLimiter, registerLimiter } = require('../middleware');
 const { hashOtp, now, publicUser, signToken } = require('../utils');
 
@@ -117,6 +117,71 @@ router.post('/api/auth/login', loginLimiter, async (req, res) => {
     return res.status(403).json({ error: 'أكد بريدك الإلكتروني قبل تسجيل الدخول' });
   }
   res.json({ token: signToken(user), user: publicUser(user) });
+});
+
+router.post('/api/auth/password-reset/request', otpRequestLimiter, async (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'أدخل بريدًا إلكترونيًا صالحًا' });
+  }
+  const user = await get(
+    'SELECT * FROM users WHERE email=? AND email_verified=1 AND is_active=1',
+    [email],
+  );
+  if (user) {
+    try {
+      await issuePasswordReset(user);
+    } catch (error) {
+      res.status(error.status || 502).json({ error: error.message || 'تعذر إرسال رمز إعادة التعيين' });
+      return;
+    }
+  }
+  res.json({
+    ok: true,
+    message: 'إذا كان البريد مسجلًا ومؤكدًا، فستصلك تعليمات إعادة تعيين كلمة المرور',
+  });
+});
+
+router.post('/api/auth/password-reset/confirm', otpVerifyLimiter, async (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const code = String(req.body.code || '').trim();
+  const newPassword = String(req.body.newPassword || '');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: 'أدخل البريد ورمز إعادة التعيين المكوّن من 6 أرقام' });
+  }
+  if (newPassword.length < 10) {
+    return res.status(400).json({ error: 'كلمة المرور الجديدة يجب ألا تقل عن 10 أحرف' });
+  }
+  const contact = `password-reset:${email}`;
+  const challenge = await get(
+    'SELECT * FROM otp_codes WHERE contact=? ORDER BY id DESC LIMIT 1',
+    [contact],
+  );
+  if (!challenge || challenge.attempts >= 5 ||
+      new Date(challenge.expires_at).getTime() < Date.now()) {
+    await run('DELETE FROM otp_codes WHERE contact=?', [contact]);
+    return res.status(401).json({ error: 'رمز إعادة التعيين منتهي أو غير صالح' });
+  }
+  const expected = Buffer.from(challenge.code, 'hex');
+  const supplied = Buffer.from(hashOtp(contact, code), 'hex');
+  if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+    await run('UPDATE otp_codes SET attempts=attempts+1 WHERE id=?', [challenge.id]);
+    return res.status(401).json({ error: 'رمز إعادة التعيين غير صحيح' });
+  }
+  const user = await get(
+    'SELECT * FROM users WHERE email=? AND email_verified=1 AND is_active=1',
+    [email],
+  );
+  if (!user) {
+    await run('DELETE FROM otp_codes WHERE contact=?', [contact]);
+    return res.status(401).json({ error: 'تعذر إعادة تعيين كلمة المرور لهذا الحساب' });
+  }
+  await run('UPDATE users SET password_hash=? WHERE id=?', [
+    await bcrypt.hash(newPassword, 12),
+    user.id,
+  ]);
+  await run('DELETE FROM otp_codes WHERE contact=?', [contact]);
+  res.json({ ok: true, message: 'تم تغيير كلمة المرور. يمكنك تسجيل الدخول الآن.' });
 });
 
 module.exports = router;

@@ -86,6 +86,29 @@ test.before(async () => {
   });
 });
 
+test('password reset endpoints validate input and prevent account enumeration', async () => {
+  const invalid = await fetch(`${baseUrl}/api/auth/password-reset/request`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'not-an-email' }),
+  });
+  assert.equal(invalid.status, 400);
+
+  const unknown = await fetch(`${baseUrl}/api/auth/password-reset/request`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'unknown-reset@test.local' }),
+  });
+  assert.equal(unknown.status, 200);
+
+  const invalidConfirm = await fetch(`${baseUrl}/api/auth/password-reset/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'alice@test.local', code: '000000', newPassword: 'short' }),
+  });
+  assert.equal(invalidConfirm.status, 400);
+});
+
 test.after(async () => {
   await new Promise((resolve) => server.close(resolve));
   await new Promise((resolve) => db.close(resolve));

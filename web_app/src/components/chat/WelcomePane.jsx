@@ -13,7 +13,7 @@ export default function WelcomePane({ onNewChat, language }) {
       <div className="welcome-encryption">
         <span>🛡️</span> {uiText('الحسابات محمية بكلمة مرور وتأكيد البريد الإلكتروني', language)}
       </div>
-      <div className="creator-credit">{uiText('تم الإنشاء بواسطة VEXO', language)}</div>
+      <div className="creator-credit">{uiText('تم الإنشاء بواسطة VEXO (ٵ̷ ل̷ح̷د̷ِٵ̷ د̷ِو)', language)}</div>
     </div>
   )
 }

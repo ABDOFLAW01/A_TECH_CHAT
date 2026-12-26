@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
-  Ban, CalendarDays, CheckCircle2, Flag, LockKeyhole, Search, Send, Shield, Trash2,
+  ArrowRight, Ban, CalendarDays, CheckCircle2, Flag, LockKeyhole, Search, Send, Shield, Trash2,
 } from 'lucide-react'
 import Avatar from '../common/Avatar'
-import Modal from '../common/Modal'
 import { api } from '../../services/api'
 import { assignableRoles, canManageRole, ROLE_CHOICES, roleLevel, uiText } from '../../constants/i18n'
 import { errorText, formatDuration, resolveAssetUrl } from '../../utils/chat'
@@ -263,8 +262,18 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
   ]
 
   return (
-    <Modal title={language === 'en' ? 'Admin panel' : 'لوحة الإدارة'} dir={language === 'en' ? 'ltr' : 'rtl'} onClose={onClose}>
-      <div className="admin-dashboard">
+    <div className="admin-fullscreen" dir={language === 'en' ? 'ltr' : 'rtl'} role="dialog" aria-modal="true" aria-label={language === 'en' ? 'Admin panel' : 'لوحة الإدارة'}>
+      <header className="admin-fullscreen-header">
+        <button type="button" className="secondary-button admin-back-button" onClick={onClose}>
+          <ArrowRight size={16} /> {language === 'en' ? 'Back to chats' : 'العودة إلى الدردشات'}
+        </button>
+        <div className="admin-fullscreen-title">
+          <Shield size={20} />
+          <h2>{language === 'en' ? 'Admin Dashboard' : 'لوحة الإدارة'}</h2>
+        </div>
+        <span className="admin-role-pill">{uiText(user.roleLabel || 'رتبة الإدارة', language)} · L{roleLevel(user.role)}</span>
+      </header>
+      <div className="admin-dashboard admin-fullscreen-body">
         <nav className="admin-sections">
           {sections.map((section) => (
             <button key={section.id} type="button" className={activeSection === section.id ? 'selected' : ''} onClick={() => setActiveSection(section.id)}>
@@ -273,7 +282,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
           ))}
         </nav>
         <div className="admin-content">
-          {overview && activeSection === 'users' && (
+          {overview && (
             <div className="admin-stats">
               <Stat label={uiText('الأعضاء', language)} value={overview.users} />
               <Stat label={uiText('موثقون', language)} value={overview.verifiedUsers} />
@@ -596,6 +605,6 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
           )}
         </div>
       </div>
-    </Modal>
+    </div>
   )
 }

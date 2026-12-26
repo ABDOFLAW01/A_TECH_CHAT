@@ -171,6 +171,10 @@ function App() {
       if (conversationId === undefined) return
       const activeConversation = String(selectedChat?.id) === String(conversationId)
       setChats((current) => {
+        if (!current.some((chat) => String(chat.id) === String(conversationId))) {
+          refreshChats()
+          return current
+        }
         const updated = bumpConversationPreview(
           current,
           conversationId,
@@ -192,13 +196,27 @@ function App() {
         ? { ...chat, unread_count: unreadCount, unreadCount }
         : chat))
     }
+    const onOnlineStatus = ({ userId, isOnline, lastSeen }) => {
+      setChats((current) => current.map((chat) =>
+        chat.type === 'direct' && String(chat.peer_id) === String(userId)
+          ? { ...chat, peer_is_online: isOnline ? 1 : 0, peer_last_seen: lastSeen || chat.peer_last_seen }
+          : chat,
+      ))
+      setSelectedChat((current) =>
+        current && current.type === 'direct' && String(current.peer_id) === String(userId)
+          ? { ...current, peer_is_online: isOnline ? 1 : 0, peer_last_seen: lastSeen || current.peer_last_seen }
+          : current,
+      )
+    }
     activeSocket.on('conversation_updated', onConversationUpdated)
     activeSocket.on('chat_unread_count', onChatUnreadCount)
+    activeSocket.on('online_status', onOnlineStatus)
     return () => {
       activeSocket.off('conversation_updated', onConversationUpdated)
       activeSocket.off('chat_unread_count', onChatUnreadCount)
+      activeSocket.off('online_status', onOnlineStatus)
     }
-  }, [user, selectedChat])
+  }, [user, selectedChat, refreshChats])
 
   useEffect(() => {
     if (!user) return undefined
@@ -762,6 +780,13 @@ function App() {
         <div className="header-brand">
           <img src="/a_tech_chat_logo.png" alt="" />
           <strong>A_TECH_CHAT</strong>
+        </div>
+        <div className="header-profile">
+          <Avatar name={user.name} avatarUrl={user.avatarUrl} small online onPreview={setLightbox} />
+          <button type="button" className="header-profile-copy" onClick={() => setShowSettings(true)} title={uiText('الملف الشخصي', language)}>
+            <strong>{user.name}</strong>
+            <small>{uiText(user.roleLabel || 'عضو', language)} · ID {user.id}</small>
+          </button>
         </div>
         <div className="header-actions">
           <button type="button" className="icon-button language-toggle" title={uiText('تغيير اللغة', language)} onClick={changeLanguage}>

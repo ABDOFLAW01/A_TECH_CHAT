@@ -8,6 +8,7 @@ export default function AuthScreen({ dark, onAuthenticated }) {
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
+  const [newPassword, setNewPassword] = useState('')
   const [mode, setMode] = useState('login')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -20,6 +21,21 @@ export default function AuthScreen({ dark, onAuthenticated }) {
       if (mode === 'register') {
         await api.post('/api/auth/register', { name, email: contact, password })
         setMode('verify')
+      } else if (mode === 'forgot-request') {
+        await api.post('/api/auth/password-reset/request', { email: contact })
+        setMode('forgot-confirm')
+        setError('إذا كان البريد مسجلًا ومؤكدًا، فستصلك تعليمات إعادة تعيين كلمة المرور.')
+      } else if (mode === 'forgot-confirm') {
+        await api.post('/api/auth/password-reset/confirm', {
+          email: contact,
+          code,
+          newPassword,
+        })
+        setPassword('')
+        setCode('')
+        setNewPassword('')
+        setMode('login')
+        setError('تم تغيير كلمة المرور. يمكنك تسجيل الدخول الآن.')
       } else if (mode === 'verify') {
         const { data } = await api.post('/api/auth/otp/verify', { email: contact, code })
         setSession(data.token, data.user)
@@ -72,9 +88,40 @@ export default function AuthScreen({ dark, onAuthenticated }) {
       </div>
       <form className="auth-card" onSubmit={submit}>
         <div className="auth-mark"><MessageCircle size={30} /></div>
-        <h1>{mode === 'verify' ? 'أكد بريدك الإلكتروني' : mode === 'register' ? 'إنشاء حساب' : 'تسجيل الدخول'}</h1>
-        <p>{mode === 'verify' ? `أدخل الرمز الذي وصلك على ${contact}` : 'الدخول محمي بكلمة مرور وتأكيد البريد الإلكتروني.'}</p>
-        {mode !== 'verify' ? (
+        <h1>{
+          mode === 'verify'
+            ? 'أكد بريدك الإلكتروني'
+            : mode === 'register'
+              ? 'إنشاء حساب'
+              : mode === 'forgot-request'
+                ? 'نسيت كلمة المرور'
+                : mode === 'forgot-confirm'
+                  ? 'إعادة تعيين كلمة المرور'
+                  : 'تسجيل الدخول'
+        }</h1>
+        <p>{mode === 'verify'
+          ? `أدخل الرمز الذي وصلك على ${contact}`
+          : mode === 'forgot-confirm'
+            ? `أدخل رمز إعادة التعيين وكلمة المرور الجديدة للبريد ${contact}`
+            : mode === 'forgot-request'
+              ? 'سنرسل رمزًا لإعادة تعيين كلمة المرور إلى بريدك.'
+              : 'الدخول محمي بكلمة مرور وتأكيد البريد الإلكتروني.'}</p>
+        {mode === 'forgot-confirm' ? (
+          <>
+            <label>
+              البريد الإلكتروني
+              <input required type="email" value={contact} readOnly dir="ltr" />
+            </label>
+            <label>
+              رمز إعادة التعيين
+              <input autoFocus required maxLength={6} inputMode="numeric" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} placeholder="••••••" dir="ltr" className="otp-input" />
+            </label>
+            <label>
+              كلمة المرور الجديدة
+              <input required minLength={10} type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="10 أحرف على الأقل" dir="ltr" />
+            </label>
+          </>
+        ) : mode !== 'verify' ? (
           <>
             {mode === 'register' && (
               <label>
@@ -126,7 +173,17 @@ export default function AuthScreen({ dark, onAuthenticated }) {
         )}
         {error && <div className="error-message">{error}</div>}
         <button className="primary-button auth-submit" disabled={busy}>
-          {busy ? <span className="spinner" /> : mode === 'verify' ? 'تأكيد البريد والدخول' : mode === 'register' ? 'إنشاء الحساب وإرسال الرمز' : 'تسجيل الدخول'}
+          {busy
+            ? <span className="spinner" />
+            : mode === 'verify'
+              ? 'تأكيد البريد والدخول'
+              : mode === 'register'
+                ? 'إنشاء الحساب وإرسال الرمز'
+                : mode === 'forgot-request'
+                  ? 'إرسال رمز إعادة التعيين'
+                  : mode === 'forgot-confirm'
+                    ? 'تغيير كلمة المرور'
+                    : 'تسجيل الدخول'}
         </button>
         {mode === 'verify' && (
           <>
@@ -134,13 +191,18 @@ export default function AuthScreen({ dark, onAuthenticated }) {
             <button type="button" className="text-button" onClick={() => setMode('register')}>العودة للتسجيل</button>
           </>
         )}
-        {mode !== 'verify' && (
+        {mode === 'forgot-request' || mode === 'forgot-confirm' ? (
+          <button type="button" className="text-button" onClick={() => { setError(''); setCode(''); setNewPassword(''); setMode('login') }}>العودة لتسجيل الدخول</button>
+        ) : mode !== 'verify' && (
           <button type="button" className="text-button" onClick={() => { setError(''); setMode(mode === 'login' ? 'register' : 'login') }}>
             {mode === 'login' ? 'إنشاء حساب جديد' : 'لديك حساب؟ تسجيل الدخول'}
           </button>
         )}
         {mode === 'login' && (
-          <button type="button" className="text-button" disabled={busy} onClick={switchToVerification}>لم تؤكد بريدك؟ أرسل رمز التحقق</button>
+          <>
+            <button type="button" className="text-button" disabled={busy} onClick={switchToVerification}>لم تؤكد بريدك؟ أرسل رمز التحقق</button>
+            <button type="button" className="text-button" disabled={busy} onClick={() => { setError(''); setMode('forgot-request') }}>نسيت كلمة المرور؟</button>
+          </>
         )}
       </form>
       <p className="auth-footnote">سيصلك رمز التحقق عبر بريدك الحقيقي بعد إعداد SMTP على السيرفر.</p>

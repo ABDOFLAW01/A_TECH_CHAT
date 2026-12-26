@@ -256,7 +256,7 @@ export const ENGLISH_UI_TEXT = {
   'تمت مراجعته': 'Reviewed',
   'مغلق': 'Dismissed',
   'ابدأ محادثة': 'Start chatting',
-  'تم الإنشاء بواسطة VEXO': 'Created by VEXO',
+  'تم الإنشاء بواسطة VEXO (ٵ̷ ل̷ح̷د̷ِٵ̷ د̷ِو)': 'Created by VEXO (ٵ̷ ل̷ح̷د̷ِٵ̷ د̷ِو)',
   'رسالة سابقة': 'Previous message',
   'ملف': 'File',
   'مرفق': 'Attachment',

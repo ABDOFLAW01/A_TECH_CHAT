@@ -50,10 +50,10 @@
 .header-brand { gap: 10px; font-size: 19px; letter-spacing: .3px; }
 .header-brand img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; background: #17172a; }
 .header-actions { gap: 8px; }
-.header-profile { display: flex; align-items: center; gap: 9px; margin-left: 8px; }
-.header-profile .avatar { width: 43px; height: 43px; color: #fff; background: #128c7e; }
-.header-profile-copy { border: 0; padding: 2px 0; display: flex; flex-direction: column; align-items: flex-start; color: #fff; background: transparent; text-align: right; }
-.header-profile-copy strong { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.header-profile { display: flex; align-items: center; gap: 10px; margin-inline: auto 12px; }
+.header-profile .avatar { width: 38px; height: 38px; aspect-ratio: 1 / 1; color: #fff; background: #128c7e; border: 2px solid #ffffff38; }
+.header-profile-copy { border: 0; padding: 2px 0; display: flex; flex-direction: column; align-items: flex-start; color: #fff; background: transparent; text-align: start; cursor: pointer; }
+.header-profile-copy strong { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 1.25; }
 .header-profile-copy small { color: #c8e4de; font-size: 10px; }
 .icon-button, .user-avatar {
   border: 0; width: 40px; height: 40px; display: inline-grid; place-items: center;
@@ -132,7 +132,7 @@
 }
 .chat-row:hover, .chat-row.active { background: var(--bg); }
 .avatar {
-  position: relative; flex: 0 0 auto; width: 49px; height: 49px; border-radius: 50%;
+  position: relative; flex: 0 0 auto; width: 49px; height: 49px; aspect-ratio: 1 / 1; border-radius: 50%;
   display: grid; place-items: center; background: #d9e3e8; color: #455a64;
   font-size: 20px; font-weight: 600; overflow: visible;
 }
@@ -684,4 +684,51 @@
 .status-viewer-body p { font-size: 20px; font-weight: 600; white-space: pre-wrap; margin: 0; }
 .community-add-group { display: flex; gap: 8px; margin-top: 12px; }
 .community-add-group input { flex: 1; min-height: 38px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface-alt); }
+
+/* Full-screen Admin Dashboard (calm dark dashboard layout) */
+.admin-fullscreen {
+  position: fixed;
+  z-index: 45;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #0f111a;
+  color: #e9edef;
+}
+.admin-fullscreen-header {
+  min-height: 64px;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: #161925;
+  border-bottom: 1px solid #252a3a;
+}
+.admin-fullscreen-title { display: flex; align-items: center; gap: 10px; color: #f7d774; }
+.admin-fullscreen-title h2 { margin: 0; font-size: 18px; color: #fff; }
+.admin-back-button { display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; border-color: #2c354a; color: #d6deeb; background: #1e2433; }
+.admin-back-button:hover { border-color: #00a884; color: #fff; }
+.admin-role-pill { padding: 5px 12px; border-radius: 20px; background: #00a88424; color: #7ef0cf; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.admin-fullscreen-body {
+  width: min(1440px, 100%);
+  margin: 0 auto;
+  padding: 18px 24px 24px;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.admin-fullscreen .admin-sections { border-bottom-color: #252a3a; }
+.admin-fullscreen .admin-stat { background: #161925; border: 1px solid #252a3a; border-radius: 12px; padding: 14px 10px; }
+.admin-fullscreen .admin-stat strong { font-size: 24px; color: #00c49a; }
+.admin-fullscreen .admin-record, .admin-fullscreen .admin-user { border-color: #252a3a; }
+.admin-fullscreen .admin-record { background: #161925; border-radius: 12px; }
+.admin-fullscreen .admin-user-list { padding: 0 6px; background: #161925; border: 1px solid #252a3a; border-radius: 12px; }
+@media (max-width: 800px) {
+  .admin-fullscreen-header { padding: 0 12px; }
+  .admin-fullscreen-body { padding: 12px; }
+  .admin-role-pill { display: none; }
+}
 

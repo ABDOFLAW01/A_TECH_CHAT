@@ -79,7 +79,7 @@ class _AppGateState extends State<AppGate> {
   }
 }
 
-enum _AuthMode { login, register, verify }
+enum _AuthMode { login, register, verify, forgotRequest, forgotConfirm }
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key, required this.onAuthenticated});
@@ -120,7 +120,13 @@ class _AuthScreenState extends State<AuthScreen> {
     final name = _nameController.text.trim();
     final code = _otpController.text.trim();
 
-    if (_mode != _AuthMode.verify && email.isEmpty) {
+    if (_mode != _AuthMode.verify &&
+        _mode != _AuthMode.forgotConfirm &&
+        email.isEmpty) {
+      setState(() => _error = 'Enter your email address');
+      return;
+    }
+    if (_mode == _AuthMode.forgotConfirm && email.isEmpty) {
       setState(() => _error = 'Enter your email address');
       return;
     }
@@ -139,7 +145,30 @@ class _AuthScreenState extends State<AuthScreen> {
     });
 
     try {
-      if (_mode == _AuthMode.login) {
+      if (_mode == _AuthMode.forgotRequest) {
+        await ApiService.instance.requestPasswordReset(email);
+        setState(() {
+          _mode = _AuthMode.forgotConfirm;
+          _error =
+              'If the email is registered and verified, reset instructions were sent.';
+        });
+      } else if (_mode == _AuthMode.forgotConfirm) {
+        if (password.length < 10) {
+          setState(() => _error = 'New password must be at least 10 characters');
+          return;
+        }
+        await ApiService.instance.confirmPasswordReset(
+          email: email,
+          code: code,
+          newPassword: password,
+        );
+        setState(() {
+          _mode = _AuthMode.login;
+          _passwordController.clear();
+          _otpController.clear();
+          _error = 'Password changed. You can sign in now.';
+        });
+      } else if (_mode == _AuthMode.login) {
         await ApiService.instance.login(email: email, password: password);
         await _registerDevicePublicKey();
         widget.onAuthenticated();
@@ -199,7 +228,11 @@ class _AuthScreenState extends State<AuthScreen> {
         ? 'Verify email'
         : _mode == _AuthMode.register
             ? 'Create account'
-            : 'Sign in';
+            : _mode == _AuthMode.forgotRequest
+                ? 'Forgot password'
+                : _mode == _AuthMode.forgotConfirm
+                    ? 'Reset password'
+                    : 'Sign in';
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -233,7 +266,11 @@ class _AuthScreenState extends State<AuthScreen> {
                 Text(
                   _mode == _AuthMode.verify
                       ? 'Enter the 6-digit code sent to ${_emailController.text.trim()}'
-                      : 'Sign in with your email and password',
+                      : _mode == _AuthMode.forgotRequest
+                          ? 'Enter your email to receive a reset code'
+                          : _mode == _AuthMode.forgotConfirm
+                              ? 'Enter the reset code and your new password'
+                              : 'Sign in with your email and password',
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
                 ),
@@ -259,16 +296,33 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: _passwordController,
-                    obscureText: true,
-                    decoration: InputDecoration(
-                      labelText: _mode == _AuthMode.register
-                          ? 'Password (min 10 chars)'
-                          : 'Password',
-                      border: const OutlineInputBorder(),
+                  if (_mode != _AuthMode.forgotRequest) ...[
+                    TextField(
+                      controller: _passwordController,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: _mode == _AuthMode.register ||
+                                _mode == _AuthMode.forgotConfirm
+                            ? 'Password (min 10 chars)'
+                            : 'Password',
+                        border: const OutlineInputBorder(),
+                      ),
                     ),
-                  ),
+                  ],
+                  if (_mode == _AuthMode.forgotConfirm) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _otpController,
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      maxLength: 6,
+                      decoration: const InputDecoration(
+                        labelText: 'Reset code',
+                        border: OutlineInputBorder(),
+                        counterText: '',
+                      ),
+                    ),
+                  ],
                 ] else
                   TextField(
                     controller: _otpController,
@@ -328,6 +382,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         ? null
                         : () => setState(() {
                               _error = null;
+                              _otpController.clear();
                               _mode = _mode == _AuthMode.login
                                   ? _AuthMode.register
                                   : _AuthMode.login;
@@ -337,9 +392,37 @@ class _AuthScreenState extends State<AuthScreen> {
                         : 'Already have an account? Sign in'),
                   ),
                   if (_mode == _AuthMode.login)
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextButton(
+                          onPressed: _loading ? null : _resendCode,
+                          child:
+                              const Text('Unverified email? Send verification code'),
+                        ),
+                        TextButton(
+                          onPressed: _loading
+                              ? null
+                              : () => setState(() {
+                                    _error = null;
+                                    _mode = _AuthMode.forgotRequest;
+                                  }),
+                          child: const Text('Forgot password?'),
+                        ),
+                      ],
+                    ),
+                  if (_mode == _AuthMode.forgotRequest ||
+                      _mode == _AuthMode.forgotConfirm)
                     TextButton(
-                      onPressed: _loading ? null : _resendCode,
-                      child: const Text('Unverified email? Send verification code'),
+                      onPressed: _loading
+                          ? null
+                          : () => setState(() {
+                                _error = null;
+                                _otpController.clear();
+                                _passwordController.clear();
+                                _mode = _AuthMode.login;
+                              }),
+                      child: const Text('Back to sign in'),
                     ),
                 ],
               ],
