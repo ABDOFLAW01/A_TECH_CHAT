@@ -121,6 +121,19 @@ export default function AuthScreen({ dark, onAuthenticated }) {
               <input required minLength={10} type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="10 أحرف على الأقل" dir="ltr" />
             </label>
           </>
+        ) : mode === 'forgot-request' ? (
+          <label>
+            البريد الإلكتروني
+            <input
+              autoFocus
+              required
+              type="email"
+              value={contact}
+              onChange={(event) => setContact(event.target.value)}
+              placeholder="name@example.com"
+              dir="ltr"
+            />
+          </label>
         ) : mode !== 'verify' ? (
           <>
             {mode === 'register' && (
