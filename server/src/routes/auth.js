@@ -3,11 +3,14 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { get, run } = require('../db');
 const { FOUNDER_EMAIL } = require('../roles');
+const { googleClientId } = require('../config');
+const { OAuth2Client } = require('google-auth-library');
 const { emailTransport, smtpConfigurationError, issueEmailVerification, issuePasswordReset } = require('../email');
 const { otpRequestLimiter, otpVerifyLimiter, loginLimiter, registerLimiter } = require('../middleware');
 const { hashOtp, now, publicUser, signToken } = require('../utils');
 
 const router = express.Router();
+const googleClient = new OAuth2Client(googleClientId || undefined);
 
 router.post('/api/auth/otp/request', otpRequestLimiter, async (req, res) => {
   const email = String(req.body.email || req.body.contact || '').trim().toLowerCase();
@@ -115,6 +118,54 @@ router.post('/api/auth/login', loginLimiter, async (req, res) => {
   if (!user.is_active) return res.status(403).json({ error: 'الحساب موقوف. تواصل مع الإدارة' });
   if (!user.email_verified) {
     return res.status(403).json({ error: 'أكد بريدك الإلكتروني قبل تسجيل الدخول' });
+  }
+  res.json({ token: signToken(user), user: publicUser(user) });
+});
+
+router.post('/api/auth/google', loginLimiter, async (req, res) => {
+  if (!googleClientId) {
+    return res.status(503).json({ error: 'تسجيل Google غير مفعّل. أضف GOOGLE_CLIENT_ID إلى إعدادات السيرفر.' });
+  }
+  const credential = String(req.body.credential || '');
+  if (!credential || credential.length > 10000) {
+    return res.status(400).json({ error: 'بيانات تسجيل Google غير صالحة' });
+  }
+  let googleUser;
+  try {
+    const ticket = await googleClient.verifyIdToken({
+      idToken: credential,
+      audience: googleClientId,
+    });
+    googleUser = ticket.getPayload();
+  } catch (_error) {
+    return res.status(401).json({ error: 'تعذر التحقق من حساب Google' });
+  }
+  const email = String(googleUser?.email || '').trim().toLowerCase();
+  const name = String(googleUser?.name || '').trim().slice(0, 50) || email.split('@')[0];
+  if (!googleUser?.email_verified || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(401).json({ error: 'يجب استخدام بريد Google مؤكد' });
+  }
+  let user = await get('SELECT * FROM users WHERE email=?', [email]);
+  if (user && user.is_active !== 1) {
+    return res.status(403).json({ error: 'الحساب موقوف. تواصل مع الإدارة' });
+  }
+  if (!user) {
+    const createdAt = now();
+    const randomPasswordHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
+    const result = await run(
+      `INSERT INTO users(name,email,password_hash,avatar_url,is_online,last_seen,created_at,email_verified,theme,role)
+       VALUES(?,?,?,?,0,?,?,1,'dark',?)`,
+      [
+        name,
+        email,
+        randomPasswordHash,
+        googleUser.picture || null,
+        createdAt,
+        createdAt,
+        email === FOUNDER_EMAIL ? 'founder' : 'user',
+      ],
+    );
+    user = await get('SELECT * FROM users WHERE id=?', [result.id]);
   }
   res.json({ token: signToken(user), user: publicUser(user) });
 });

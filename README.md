@@ -34,6 +34,10 @@ Copy `server\.env.example` to `server\.env` and configure:
 
 Registration sends a real email verification code and does not issue a session until verified.
 
+### Google sign-in
+
+Create a Google OAuth Web client in Google Cloud Console and add its client ID to both `server\.env` (`GOOGLE_CLIENT_ID`) and `web_app\.env` (`VITE_GOOGLE_CLIENT_ID`). Add the web app origin (for example `http://localhost:5173`) to the OAuth client's authorized JavaScript origins, then restart the server and Vite. Google sign-in verifies the ID token on the server and accepts only accounts with a Google-verified email.
+
 ### Security notes
 
 - Uploaded files under `/uploads/:filename` are **not** publicly exposed; they require either a valid `Authorization: Bearer` header or an HMAC-signed expiring URL issued by the API.

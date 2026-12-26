@@ -1,17 +1,77 @@
-import { useState } from 'react'
-import { MessageCircle } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Eye, EyeOff, MessageCircle } from 'lucide-react'
 import { api, connectSocket, setSession } from '../../services/api'
 import { errorText } from '../../utils/chat'
 
 export default function AuthScreen({ dark, onAuthenticated }) {
+  const googleButton = useRef(null)
+  const onAuthenticatedRef = useRef(onAuthenticated)
   const [contact, setContact] = useState('')
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [newPassword, setNewPassword] = useState('')
+  const [passwordVisible, setPasswordVisible] = useState(false)
   const [mode, setMode] = useState('login')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
+
+  useEffect(() => {
+    onAuthenticatedRef.current = onAuthenticated
+  }, [onAuthenticated])
+
+  useEffect(() => {
+    if (mode !== 'login' || !googleClientId || !googleButton.current) return undefined
+    let cancelled = false
+    const renderGoogleButton = () => {
+      if (cancelled || !googleButton.current || !window.google?.accounts?.id) return
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: async ({ credential }) => {
+          setBusy(true)
+          setError('')
+          try {
+            const { data } = await api.post('/api/auth/google', { credential })
+            setSession(data.token, data.user)
+            connectSocket(data.token)
+            onAuthenticatedRef.current(data.user)
+          } catch (reason) {
+            setError(errorText(reason))
+          } finally {
+            setBusy(false)
+          }
+        },
+      })
+      window.google.accounts.id.renderButton(googleButton.current, {
+        type: 'standard',
+        theme: dark ? 'filled_black' : 'outline',
+        size: 'large',
+        text: 'continue_with',
+        shape: 'rectangular',
+        width: Math.min(360, googleButton.current.clientWidth || 360),
+        locale: 'ar',
+      })
+    }
+
+    const existingScript = document.querySelector('script[src="https://accounts.google.com/gsi/client"]')
+    if (window.google?.accounts?.id) {
+      renderGoogleButton()
+    } else if (existingScript) {
+      existingScript.addEventListener('load', renderGoogleButton, { once: true })
+    } else {
+      const script = document.createElement('script')
+      script.src = 'https://accounts.google.com/gsi/client'
+      script.async = true
+      script.defer = true
+      script.onload = renderGoogleButton
+      script.onerror = () => {
+        if (!cancelled) setError('تعذر تحميل تسجيل الدخول من Google.')
+      }
+      document.head.appendChild(script)
+    }
+    return () => { cancelled = true }
+  }, [dark, googleClientId, mode])
 
   async function submit(event) {
     event.preventDefault()
@@ -118,7 +178,12 @@ export default function AuthScreen({ dark, onAuthenticated }) {
             </label>
             <label>
               كلمة المرور الجديدة
-              <input required minLength={10} type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="10 أحرف على الأقل" dir="ltr" />
+              <span className="password-field">
+                <input required minLength={10} type={passwordVisible ? 'text' : 'password'} autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="10 أحرف على الأقل" dir="ltr" />
+                <button className="password-visibility" type="button" aria-label={passwordVisible ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'} aria-pressed={passwordVisible} onClick={() => setPasswordVisible((visible) => !visible)}>
+                  {passwordVisible ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </span>
             </label>
           </>
         ) : mode === 'forgot-request' ? (
@@ -156,16 +221,21 @@ export default function AuthScreen({ dark, onAuthenticated }) {
             </label>
             <label>
               كلمة المرور
-              <input
-                required
-                minLength={mode === 'register' ? 10 : 1}
-                type="password"
-                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder={mode === 'register' ? '10 أحرف على الأقل' : 'كلمة المرور'}
-                dir="ltr"
-              />
+              <span className="password-field">
+                <input
+                  required
+                  minLength={mode === 'register' ? 10 : 1}
+                  type={passwordVisible ? 'text' : 'password'}
+                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder={mode === 'register' ? '10 أحرف على الأقل' : 'كلمة المرور'}
+                  dir="ltr"
+                />
+                <button className="password-visibility" type="button" aria-label={passwordVisible ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'} aria-pressed={passwordVisible} onClick={() => setPasswordVisible((visible) => !visible)}>
+                  {passwordVisible ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </span>
             </label>
           </>
         ) : (
@@ -198,6 +268,21 @@ export default function AuthScreen({ dark, onAuthenticated }) {
                     ? 'تغيير كلمة المرور'
                     : 'تسجيل الدخول'}
         </button>
+        {mode === 'login' && (
+          <div className="google-login">
+            {googleClientId
+              ? <div ref={googleButton} className="google-login-button" />
+              : (
+                <>
+                  <button type="button" className="google-login-unavailable" disabled>
+                    <span className="google-g" aria-hidden="true">G</span>
+                    المتابعة باستخدام Google
+                  </button>
+                  <small>يتطلب تفعيل Google ضبط VITE_GOOGLE_CLIENT_ID في web_app/.env</small>
+                </>
+              )}
+          </div>
+        )}
         {mode === 'verify' && (
           <>
             <button type="button" className="text-button" disabled={busy} onClick={resendCode}>إعادة إرسال رمز التحقق</button>

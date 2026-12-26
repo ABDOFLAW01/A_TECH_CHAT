@@ -42,7 +42,16 @@ const io = new Server(server, {
 
 const { broadcastNewMessage, toggleMessageReaction, connectedUserDisconnect } = setupSocket(io);
 
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  contentSecurityPolicy: {
+    directives: {
+      scriptSrc: ["'self'", 'https://accounts.google.com'],
+      connectSrc: ["'self'", 'https://accounts.google.com', 'https://www.googleapis.com'],
+      frameSrc: ["'self'", 'https://accounts.google.com'],
+    },
+  },
+}));
 app.use(cors({
   origin: corsOrigins,
   credentials: true,

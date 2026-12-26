@@ -19,6 +19,7 @@ const founderEmail = String(process.env.FOUNDER_EMAIL || '').trim().toLowerCase(
 if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(founderEmail)) {
   throw new Error('FOUNDER_EMAIL must be set to a valid email address in server/.env');
 }
+const googleClientId = String(process.env.GOOGLE_CLIENT_ID || '').trim();
 
 const corsOrigins = [...new Set([
   webAppUrl,
@@ -77,6 +78,7 @@ module.exports = {
   jwtExpiresIn,
   webAppUrl,
   founderEmail,
+  googleClientId,
   corsOrigins,
   smtpHost,
   smtpPort,

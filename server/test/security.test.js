@@ -9,6 +9,7 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atech-chat-test-'));
 process.env.SQLITE_DB_PATH = path.join(tempDir, 'test.sqlite');
 process.env.JWT_SECRET = 'test-secret-that-is-definitely-over-32-chars-long';
 process.env.FOUNDER_EMAIL = 'founder@test.local';
+process.env.GOOGLE_CLIENT_ID = '';
 
 const { db, migrate, run } = require('../src/db');
 const { server } = require('../src/index');
@@ -107,6 +108,16 @@ test('password reset endpoints validate input and prevent account enumeration', 
     body: JSON.stringify({ email: 'alice@test.local', code: '000000', newPassword: 'short' }),
   });
   assert.equal(invalidConfirm.status, 400);
+});
+
+test('Google sign-in reports missing server configuration instead of issuing a session', async () => {
+  const response = await fetch(`${baseUrl}/api/auth/google`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ credential: 'not-a-real-google-token' }),
+  });
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /GOOGLE_CLIENT_ID/);
 });
 
 test.after(async () => {
