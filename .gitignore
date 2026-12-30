@@ -8,6 +8,8 @@
 *.sqlite-*
 *.db
 /server/uploads/
+/uploads/
+/temp/
 
 # Dependencies and generated output
 **/node_modules/

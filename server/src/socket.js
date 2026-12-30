@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const { jwtSecret, maxMessageLength } = require('./config');
 const { all, get, run } = require('./db');
 const { roleLevel } = require('./roles');
+const { canAccessChat } = require('./education');
 const { decorateMessage, MESSAGE_REACTIONS, now } = require('./utils');
 
 function setupSocket(io) {
@@ -74,6 +75,12 @@ function setupSocket(io) {
       error.status = 403;
       throw error;
     }
+    const user = await get('SELECT * FROM users WHERE id=?', [userId]);
+    if (!(await canAccessChat(user, message.chat_id))) {
+      const error = new Error('هذه المحادثة غير متاحة لمرحلتك التعليمية');
+      error.status = 403;
+      throw error;
+    }
     const existing = await get(
       'SELECT emoji FROM message_reactions WHERE message_id=? AND user_id=?',
       [messageId, userId],
@@ -109,12 +116,18 @@ function setupSocket(io) {
       if (!token) return next(new Error('التوكن مطلوب'));
       socket.auth = jwt.verify(token, jwtSecret);
       socket.userId = Number(socket.auth.sub);
-      const user = await get('SELECT is_active,suspended_until FROM users WHERE id=?', [socket.userId]);
+      const user = await get(
+        'SELECT is_active,suspended_until,account_status,account_type,teacher_approval_status FROM users WHERE id=?',
+        [socket.userId],
+      );
       if (user?.suspended_until && new Date(user.suspended_until).getTime() <= Date.now()) {
         await run('UPDATE users SET is_active=1,suspended_until=NULL WHERE id=?', [socket.userId]);
         user.is_active = 1;
       }
-      if (!user || !user.is_active) return next(new Error('الحساب غير متاح'));
+      if (!user || !user.is_active || user.account_status === 'suspended_attendance' ||
+          (user.account_type === 'teacher' && user.teacher_approval_status !== 'approved')) {
+        return next(new Error('الحساب غير متاح'));
+      }
       next();
     } catch (_error) {
       next(new Error('التوكن غير صالح'));
@@ -150,11 +163,99 @@ function setupSocket(io) {
         respond({ joined: false });
         return;
       }
+      const currentUser = await get('SELECT * FROM users WHERE id=?', [socket.userId]);
+      if (member && !(await canAccessChat(currentUser, chatId))) {
+        respond({ joined: false });
+        return;
+      }
       socket.join(`chat:${chatId}`);
       respond({ joined: true });
     };
     socket.on('join_conversation', joinConversation);
     socket.on('join_room', joinConversation);
+
+    socket.on('community:join', async (payload = {}, acknowledge) => {
+      const respond = typeof acknowledge === 'function' ? acknowledge : () => {};
+      const communityId = payload?.communityId;
+      const id = Number(communityId);
+      if (!Number.isSafeInteger(id) || id <= 0) return respond({ joined: false });
+      const community = await get(
+        'SELECT owner_teacher_id FROM communities WHERE id=?',
+        [id],
+      );
+      if (!community) return respond({ joined: false });
+      const membership = await get(
+        `SELECT 1 FROM community_members WHERE community_id=? AND user_id=? AND status='active'`,
+        [id, socket.userId],
+      );
+      const user = await get('SELECT role,role_frozen FROM users WHERE id=?', [socket.userId]);
+      if (!membership && Number(community.owner_teacher_id) !== Number(socket.userId) &&
+          (roleLevel(user?.role) < 3 || user.role_frozen)) {
+        return respond({ joined: false });
+      }
+      socket.join(`community:${id}`);
+      respond({ joined: true });
+    });
+
+    socket.on('live:join', async (request = {}, acknowledge) => {
+      const respond = typeof acknowledge === 'function' ? acknowledge : () => {};
+      let tokenPayload;
+      try {
+        tokenPayload = jwt.verify(String(request?.token || ''), jwtSecret);
+      } catch {
+        return respond({ joined: false, error: 'live-token-invalid' });
+      }
+      const id = Number(request?.sessionId);
+      if (!Number.isSafeInteger(id) || Number(tokenPayload.sub) !== socket.userId ||
+          Number(tokenPayload.liveSessionId) !== id) {
+        return respond({ joined: false, error: 'live-token-invalid' });
+      }
+      const session = await get('SELECT * FROM live_sessions WHERE id=?', [id]);
+      if (!session || session.status === 'ended' ||
+          Number(tokenPayload.communityId) !== Number(session.community_id)) {
+        return respond({ joined: false, error: 'live-session-unavailable' });
+      }
+      const membership = await get(
+        `SELECT 1 FROM community_members WHERE community_id=? AND user_id=? AND status='active'`,
+        [session.community_id, socket.userId],
+      );
+      const user = await get('SELECT role,role_frozen FROM users WHERE id=?', [socket.userId]);
+      if (!membership && Number(session.host_teacher_id) !== Number(socket.userId) &&
+          (roleLevel(user?.role) < 3 || user.role_frozen)) {
+        return respond({ joined: false, error: 'community-membership-required' });
+      }
+      const room = `live:${id}`;
+      const participants = (await io.in(room).fetchSockets())
+        .map((participant) => Number(participant.userId))
+        .filter((userId) => Number.isSafeInteger(userId) && userId !== socket.userId);
+      socket.join(room);
+      socket.emit('live:participants', { sessionId: id, userIds: participants });
+      socket.to(room).emit('live:peer-joined', { sessionId: id, userId: socket.userId });
+      respond({ joined: true, room });
+    });
+
+    socket.on('live:signal', async ({ sessionId, payload } = {}) => {
+      const id = Number(sessionId);
+      if (!Number.isSafeInteger(id) || !payload || typeof payload !== 'object' ||
+          Array.isArray(payload) || JSON.stringify(payload).length > 16000) return;
+      const room = `live:${id}`;
+      if (!socket.rooms.has(room)) return;
+      const session = await get('SELECT status FROM live_sessions WHERE id=?', [id]);
+      if (!session || session.status === 'ended') return;
+      socket.to(room).emit('live:signal', {
+        sessionId: id,
+        fromUserId: socket.userId,
+        payload,
+      });
+    });
+
+    socket.on('live:leave', (payload = {}) => {
+      const id = Number(payload?.sessionId);
+      if (Number.isSafeInteger(id) && id > 0) {
+        socket.to(`live:${id}`).emit('live:peer-left', { sessionId: id, userId: socket.userId });
+        socket.leave(`live:${id}`);
+      }
+    });
 
     socket.on('send_message', async ({ chatId, text, replyTo } = {}) => {
       const numericChatId = Number(chatId);
@@ -167,7 +268,8 @@ function setupSocket(io) {
         'SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?',
         [numericChatId, socket.userId],
       );
-      if (!member) return;
+      const currentUser = await get('SELECT * FROM users WHERE id=?', [socket.userId]);
+      if (!member || !(await canAccessChat(currentUser, numericChatId))) return;
       let validReplyId = null;
       if (replyTo) {
         const candidate = Number(replyTo);
@@ -197,7 +299,8 @@ function setupSocket(io) {
         'SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?',
         [numericChatId, socket.userId],
       );
-      if (!member) return;
+      const currentUser = await get('SELECT * FROM users WHERE id=?', [socket.userId]);
+      if (!member || !(await canAccessChat(currentUser, numericChatId))) return;
       socket.to(`chat:${numericChatId}`).emit('typing', {
         chatId: numericChatId,
         userId: socket.userId,
@@ -211,7 +314,8 @@ function setupSocket(io) {
         'SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?',
         [numericChatId, socket.userId],
       );
-      if (!member) return;
+      const currentUser = await get('SELECT * FROM users WHERE id=?', [socket.userId]);
+      if (!member || !(await canAccessChat(currentUser, numericChatId))) return;
       socket.to(`chat:${numericChatId}`).emit('recording_audio', {
         chatId: numericChatId,
         userId: socket.userId,
@@ -235,7 +339,8 @@ function setupSocket(io) {
         'SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?',
         [message.chat_id, socket.userId],
       );
-      if (!member) return;
+      const currentUser = await get('SELECT * FROM users WHERE id=?', [socket.userId]);
+      if (!member || !(await canAccessChat(currentUser, message.chat_id))) return;
       await run(
         "UPDATE messages SET status='delivered',delivered_at=COALESCE(delivered_at,?) WHERE id=? AND status='sent'",
         [now(), message.id],
@@ -255,7 +360,8 @@ function setupSocket(io) {
         'SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?',
         [numericChatId, socket.userId],
       );
-      if (!member) return;
+      const currentUser = await get('SELECT * FROM users WHERE id=?', [socket.userId]);
+      if (!member || !(await canAccessChat(currentUser, numericChatId))) return;
       await run(
         "UPDATE messages SET status='seen',seen_at=COALESCE(seen_at,?) WHERE id=? AND chat_id=?",
         [now(), numericMessageId, numericChatId],
@@ -287,7 +393,8 @@ function setupSocket(io) {
         'SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?',
         [call.chat_id, socket.userId],
       );
-      if (!member) return;
+      const currentUser = await get('SELECT * FROM users WHERE id=?', [socket.userId]);
+      if (!member || !(await canAccessChat(currentUser, call.chat_id))) return;
       const recipients = await all(
         'SELECT user_id FROM chat_members WHERE chat_id=? AND user_id!=?',
         [call.chat_id, socket.userId],

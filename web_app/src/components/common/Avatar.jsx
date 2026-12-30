@@ -1,26 +1,45 @@
+import { useState } from 'react'
 import { UserRound, UsersRound } from 'lucide-react'
 import { resolveAssetUrl } from '../../utils/chat'
 
-export default function Avatar({ name, group = false, small = false, online = false, avatarUrl, onPreview }) {
-  const imageUrl = resolveAssetUrl(avatarUrl)
+export default function Avatar({
+  name,
+  group = false,
+  small = false,
+  online = false,
+  avatarUrl,
+  photoUrl,
+  photo_url,
+  avatar_url,
+  onPreview,
+}) {
+  const rawAvatarUrl = avatarUrl || photoUrl || photo_url || avatar_url
+  const imageUrl = resolveAssetUrl(rawAvatarUrl)
+  const [failedImageUrl, setFailedImageUrl] = useState('')
+  const imageAvailable = Boolean(imageUrl && imageUrl !== failedImageUrl)
+  const initials = name?.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('')
   return (
     <div
-      className={`avatar ${small ? 'small' : ''} ${group ? 'group-avatar' : ''} ${imageUrl && onPreview ? 'avatar-previewable' : ''}`}
-      role={imageUrl && onPreview ? 'button' : undefined}
-      tabIndex={imageUrl && onPreview ? 0 : undefined}
-      title={imageUrl && onPreview ? 'عرض الصورة' : undefined}
-      onClick={imageUrl && onPreview ? (event) => {
+      className={`avatar ${small ? 'small' : ''} ${group ? 'group-avatar' : ''} ${imageAvailable && onPreview ? 'avatar-previewable' : ''}`}
+      role={imageAvailable && onPreview ? 'button' : undefined}
+      tabIndex={imageAvailable && onPreview ? 0 : undefined}
+      title={imageAvailable && onPreview ? 'عرض الصورة' : undefined}
+      onClick={imageAvailable && onPreview ? (event) => {
         event.stopPropagation()
-        onPreview(avatarUrl)
+        onPreview(rawAvatarUrl)
       } : undefined}
-      onKeyDown={imageUrl && onPreview ? (event) => {
+      onKeyDown={imageAvailable && onPreview ? (event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
-          onPreview(avatarUrl)
+          onPreview(rawAvatarUrl)
         }
       } : undefined}
     >
-      {imageUrl ? <img src={imageUrl} alt="" /> : group ? <UsersRound size={small ? 18 : 22} /> : (name?.slice(0, 1) || <UserRound size={18} />)}
+      {imageAvailable
+        ? <img src={imageUrl} alt="" onError={() => setFailedImageUrl(imageUrl)} />
+        : group
+          ? <UsersRound size={small ? 18 : 22} />
+          : (initials || <UserRound size={18} />)}
       {online && <i />}
     </div>
   )

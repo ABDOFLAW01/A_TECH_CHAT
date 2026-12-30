@@ -20,6 +20,39 @@ if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(founderEmail)) {
   throw new Error('FOUNDER_EMAIL must be set to a valid email address in server/.env');
 }
 const googleClientId = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+const geminiApiKey = String(process.env.GEMINI_API_KEY || '').trim();
+const aiTutorPrimaryModel = String(
+  process.env.AI_TUTOR_PRIMARY_MODEL || process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
+).trim();
+const aiTutorFallbackModels = [...new Set(
+  String(process.env.AI_TUTOR_FALLBACK_MODELS || 'gemini-3.6-flash,gemini-3.1-flash-lite')
+    .split(',')
+    .map((model) => model.trim())
+    .filter(Boolean),
+)];
+const aiTutorTimeoutMs = Number(process.env.AI_TUTOR_TIMEOUT_MS || 90000);
+const aiTutorMaxAttempts = Number(process.env.AI_TUTOR_MAX_ATTEMPTS || 3);
+
+function maxUploadBytes(name, defaultMb) {
+  const mb = Number(process.env[name] || defaultMb);
+  if (!Number.isSafeInteger(mb) || mb < 1 || mb > 2048) {
+    throw new Error(`${name} must be a whole number between 1 and 2048`);
+  }
+  return mb * 1024 * 1024;
+}
+
+const maxImageBytes = maxUploadBytes('MAX_IMAGE_MB', 100);
+const maxVideoBytes = maxUploadBytes('MAX_VIDEO_MB', 1024);
+const maxDocBytes = maxUploadBytes('MAX_DOC_MB', 100);
+const whatsappAccessToken = String(process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
+const whatsappPhoneNumberId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+const whatsappApiVersion = String(process.env.WHATSAPP_API_VERSION || 'v22.0').trim();
+if (!Number.isSafeInteger(aiTutorTimeoutMs) || aiTutorTimeoutMs < 1000 || aiTutorTimeoutMs > 600000) {
+  throw new Error('AI_TUTOR_TIMEOUT_MS must be between 1000 and 600000');
+}
+if (!Number.isSafeInteger(aiTutorMaxAttempts) || aiTutorMaxAttempts < 1 || aiTutorMaxAttempts > 10) {
+  throw new Error('AI_TUTOR_MAX_ATTEMPTS must be between 1 and 10');
+}
 
 const corsOrigins = [...new Set([
   webAppUrl,
@@ -38,7 +71,9 @@ const smtpUser = String(process.env.SMTP_USER || '').trim();
 const smtpPass = String(process.env.SMTP_PASS || '').trim();
 const smtpFrom = String(process.env.SMTP_FROM || '').trim();
 
-const uploadsDir = path.join(__dirname, '..', 'uploads');
+const uploadsDir = path.resolve(
+  process.env.UPLOAD_DIR || path.resolve(__dirname, '../../uploads'),
+);
 const maxMessageLength = Number(process.env.MAX_MESSAGE_LENGTH || 4000);
 const uploadUrlTtlSeconds = Number(process.env.UPLOAD_URL_TTL_SECONDS || 24 * 60 * 60);
 const defaultStunUrls = [
@@ -79,6 +114,18 @@ module.exports = {
   webAppUrl,
   founderEmail,
   googleClientId,
+  geminiApiKey,
+  geminiModel: aiTutorPrimaryModel,
+  aiTutorPrimaryModel,
+  aiTutorFallbackModels,
+  aiTutorTimeoutMs,
+  aiTutorMaxAttempts,
+  maxImageBytes,
+  maxVideoBytes,
+  maxDocBytes,
+  whatsappAccessToken,
+  whatsappPhoneNumberId,
+  whatsappApiVersion,
   corsOrigins,
   smtpHost,
   smtpPort,

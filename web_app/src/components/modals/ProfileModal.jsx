@@ -1,29 +1,34 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   AlignLeft, BadgeCheck, Camera, CircleDot, Copy, Hash,
-  ImagePlus, LockKeyhole, Mail, MapPin, Moon, Save, Shield, Sun, UserRound, X,
+  ImagePlus, LockKeyhole, Mail, MapPin, Moon, Save, Shield, Smartphone, Sun, UserRound, X,
 } from 'lucide-react'
 import Avatar from '../common/Avatar'
 import { api } from '../../services/api'
-import { ACCENT_CHOICES, roleLevel, uiText } from '../../constants/i18n'
+import { ACCENT_CHOICES, roleLevel, uiText, uiTextPair, textDirection } from '../../constants/i18n'
 import { errorText, resolveAssetUrl } from '../../utils/chat'
 
-export default function ProfileModal({ user, dark, language, onClose, onSaved, notify, onPreview }) {
+export default function ProfileModal({ user, dark, fontSize, language, onClose, onSaved, onUserUpdated, onFontSizeChange, notify, onPreview }) {
   const [name, setName] = useState(user.name || '')
   const [about, setAbout] = useState(user.about || '')
   const [location, setLocation] = useState(user.location || '')
   const [theme, setTheme] = useState(user.theme || (dark ? 'dark' : 'light'))
-  const [accentColor, setAccentColor] = useState(user.accentColor || '#128c7e')
+  const [accentColor, setAccentColor] = useState(user.accentColor || '#7791f4')
   const [avatarPreview, setAvatarPreview] = useState(user.avatarUrl || '')
   const [coverPreview, setCoverPreview] = useState(user.coverUrl || '')
   const [avatarFile, setAvatarFile] = useState(null)
   const [coverFile, setCoverFile] = useState(null)
   const [busy, setBusy] = useState(false)
   const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '' })
+  const [phoneCountryCode, setPhoneCountryCode] = useState('+20')
+  const [phoneNumber, setPhoneNumber] = useState('')
+  const [phoneCode, setPhoneCode] = useState('')
+  const [pendingPhone, setPendingPhone] = useState('')
+  const [phoneMessage, setPhoneMessage] = useState('')
   const previewUrls = useRef({ avatar: '', cover: '' })
   const dirty = name !== user.name || about !== (user.about || '') ||
     location !== (user.location || '') || theme !== user.theme ||
-    accentColor !== (user.accentColor || '#128c7e') || Boolean(avatarFile) || Boolean(coverFile)
+    accentColor !== (user.accentColor || '#7791f4') || Boolean(avatarFile) || Boolean(coverFile)
 
   useEffect(() => () => {
     Object.values(previewUrls.current).forEach((url) => {
@@ -67,7 +72,7 @@ export default function ProfileModal({ user, dark, language, onClose, onSaved, n
       const { data } = await api.post('/api/users/me/profile', form)
       onSaved(data.user)
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     } finally {
       setBusy(false)
     }
@@ -81,7 +86,50 @@ export default function ProfileModal({ user, dark, language, onClose, onSaved, n
       setPasswords({ currentPassword: '', newPassword: '' })
       notify(uiText('تم تغيير كلمة المرور', language))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function requestPhoneVerification() {
+    setBusy(true)
+    setPhoneMessage('')
+    try {
+      const { data } = await api.post('/api/auth/whatsapp-otp/link/request', {
+        countryCode: phoneCountryCode,
+        phoneNumber,
+      })
+      setPendingPhone(data.phone)
+      setPhoneCode('')
+      setPhoneMessage(data.developmentMode
+        ? uiTextPair('رمز التطوير مطبوع في طرفية الخادم.', 'Development OTP was printed in the server terminal.', language)
+        : data.deliveryPending
+          ? uiTextPair('تعذر التسليم تلقائيًا؛ أُضيف الطلب إلى قائمة مراجعة الإدارة.', 'Automatic delivery failed; the request was queued for admin review.', language)
+          : uiTextPair('أُرسل رمز التحقق إلى واتساب.', 'The verification code was sent to WhatsApp.', language))
+    } catch (error) {
+      setPhoneMessage(uiText(errorText(error), language))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function verifyLinkedPhone(event) {
+    event.preventDefault()
+    setBusy(true)
+    setPhoneMessage('')
+    try {
+      const { data } = await api.post('/api/auth/whatsapp-otp/link/verify', {
+        phone: pendingPhone,
+        code: phoneCode,
+      })
+      onUserUpdated(data.user)
+      setPendingPhone('')
+      setPhoneNumber('')
+      setPhoneCode('')
+      setPhoneMessage(uiTextPair('تم توثيق رقم واتساب وربطه بالحساب.', 'WhatsApp number verified and linked to your account.', language))
+    } catch (error) {
+      setPhoneMessage(uiText(errorText(error), language))
     } finally {
       setBusy(false)
     }
@@ -92,15 +140,15 @@ export default function ProfileModal({ user, dark, language, onClose, onSaved, n
       await navigator.clipboard.writeText(String(user.id))
       notify(uiText('تم نسخ معرّف العضو', language))
     } catch {
-      notify(language === 'en' ? 'Could not copy the ID in this browser' : 'تعذر نسخ المعرّف من هذا المتصفح')
+      notify(uiTextPair('تعذر نسخ المعرّف من هذا المتصفح', 'Could not copy the ID in this browser', language))
     }
   }
 
   return (
     <div className="modal-backdrop profile-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <section className="profile-modal" dir={language === 'en' ? 'ltr' : 'rtl'} aria-label={uiText('الملف الشخصي', language)}>
+      <section className="profile-modal" dir={textDirection(language)} aria-label={uiText('الملف الشخصي', language)}>
         <header className="profile-modal-header">
-          <button type="button" className="icon-button profile-close" aria-label={language === 'en' ? 'Close' : 'إغلاق'} onClick={onClose}><X size={20} /></button>
+          <button type="button" className="icon-button profile-close" aria-label={uiTextPair('إغلاق', 'Close', language)} onClick={onClose}><X size={20} /></button>
           <h2>{uiText('الملف الشخصي', language)}</h2>
           <button type="submit" form="profile-form" className="primary-button profile-save" disabled={!dirty || busy}>
             {busy ? <span className="spinner" /> : <Save size={16} />}
@@ -159,6 +207,38 @@ export default function ProfileModal({ user, dark, language, onClose, onSaved, n
                   </span>
                 </div>
               </div>
+              <div className="profile-field profile-whatsapp">
+                <span className="profile-field-label"><Smartphone size={17} /> {uiText('رقم واتساب', language)}</span>
+                <small className={user.phoneVerified ? 'email-verified' : 'email-unverified'}>
+                  {uiText(user.phoneVerified ? 'موثّق' : 'غير موثّق', language)}
+                </small>
+                <div className="profile-phone-inputs">
+                  <select aria-label={uiTextPair('رمز الدولة', 'Country code', language)} value={phoneCountryCode} onChange={(event) => setPhoneCountryCode(event.target.value)} disabled={busy || Boolean(pendingPhone)}>
+                    <option value="+20">مصر +20</option>
+                    <option value="+966">السعودية +966</option>
+                    <option value="+971">الإمارات +971</option>
+                    <option value="+1">+1</option>
+                    <option value="+44">+44</option>
+                  </select>
+                  <input inputMode="tel" autoComplete="tel-national" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder={uiTextPair('رقم الهاتف', 'Phone number', language)} dir="ltr" disabled={busy || Boolean(pendingPhone)} />
+                </div>
+                {!pendingPhone ? (
+                  <button type="button" className="secondary-button" onClick={requestPhoneVerification} disabled={busy || !phoneNumber.trim()}>
+                    {uiTextPair('إرسال رمز واتساب', 'Send WhatsApp code', language)}
+                  </button>
+                ) : (
+                  <form className="profile-phone-verify" onSubmit={verifyLinkedPhone}>
+                    <input required inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" value={phoneCode} onChange={(event) => setPhoneCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder={uiTextPair('رمز التحقق من 6 أرقام', '6-digit verification code', language)} dir="ltr" />
+                    <button type="submit" className="secondary-button" disabled={busy || phoneCode.length !== 6}>
+                      {uiTextPair('تأكيد وربط الرقم', 'Verify and link number', language)}
+                    </button>
+                    <button type="button" className="secondary-button" onClick={requestPhoneVerification} disabled={busy}>
+                      {uiTextPair('إعادة إرسال الرمز', 'Resend code', language)}
+                    </button>
+                  </form>
+                )}
+                {phoneMessage && <small className="profile-phone-message" role="status">{phoneMessage}</small>}
+              </div>
               <label className="profile-field">
                 <span className="profile-field-label"><MapPin size={17} /> {uiText('الموقع أو ملاحظات', language)}</span>
                 <input maxLength={120} value={location} onChange={(event) => setLocation(event.target.value)} placeholder={uiText('اختياري', language)} />
@@ -168,6 +248,14 @@ export default function ProfileModal({ user, dark, language, onClose, onSaved, n
                 <div className="theme-selector">
                   <button type="button" className={theme === 'light' ? 'selected' : ''} onClick={() => setTheme('light')}><Sun size={17} /> {uiText('فاتح', language)}</button>
                   <button type="button" className={theme === 'dark' ? 'selected' : ''} onClick={() => setTheme('dark')}><Moon size={17} /> {uiText('داكن', language)}</button>
+                </div>
+                <div className="font-size-setting">
+                  <span>{uiText('حجم الخط', language)}</span>
+                  <div>
+                    <button type="button" aria-label={uiText('تصغير الخط', language)} disabled={fontSize <= 14} onClick={() => onFontSizeChange(Math.max(14, fontSize - 1))}>A−</button>
+                    <button type="button" onClick={() => onFontSizeChange(16)}>{uiText('افتراضي', language)}</button>
+                    <button type="button" aria-label={uiText('تكبير الخط', language)} disabled={fontSize >= 20} onClick={() => onFontSizeChange(Math.min(20, fontSize + 1))}>A+</button>
+                  </div>
                 </div>
                 <div className="settings-label">{uiText('لون الواجهة', language)}</div>
                 <div className="color-palette">

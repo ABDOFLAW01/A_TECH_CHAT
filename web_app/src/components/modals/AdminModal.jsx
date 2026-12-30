@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import {
-  ArrowRight, Ban, CalendarDays, CheckCircle2, Flag, LockKeyhole, Search, Send, Shield, Trash2,
+  ArrowRight, Ban, CalendarDays, CheckCircle2, Flag, Link2, LockKeyhole, Search, Send, Shield, Trash2,
 } from 'lucide-react'
 import Avatar from '../common/Avatar'
-import { api } from '../../services/api'
-import { assignableRoles, canManageRole, ROLE_CHOICES, roleLevel, uiText } from '../../constants/i18n'
+import { api, socket } from '../../services/api'
+import { assignableRoles, canManageRole, ROLE_CHOICES, roleLevel, uiText, uiTextPair, textDirection } from '../../constants/i18n'
 import { errorText, formatDuration, resolveAssetUrl } from '../../utils/chat'
 import { AttachmentMessage, MessageText } from '../chat/MessageContent'
 
@@ -22,6 +22,9 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
   const [messages, setMessages] = useState([])
   const [reports, setReports] = useState([])
   const [moderators, setModerators] = useState([])
+  const [teacherApplications, setTeacherApplications] = useState([])
+  const [pendingResources, setPendingResources] = useState([])
+  const [teacherPosts, setTeacherPosts] = useState([])
   const [logs, setLogs] = useState([])
   const [announcements, setAnnouncements] = useState([])
   const [events, setEvents] = useState([])
@@ -54,6 +57,11 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
     if (user.role === 'founder') {
       requests.push(api.get('/api/admin/logs').then(({ data }) => ['logs', data.logs || []]))
       requests.push(api.get('/api/admin/settings').then(({ data }) => ['platformSettings', data.settings || {}]))
+      requests.push(api.get('/api/admin/teacher-applications').then(({ data }) => ['teacherApplications', data.applications || []]))
+    }
+    if (roleLevel(user.role) >= 3) {
+      requests.push(api.get('/api/admin/resources/pending').then(({ data }) => ['pendingResources', data.resources || []]))
+      requests.push(api.get('/api/admin/teacher-space/posts').then(({ data }) => ['teacherPosts', data.posts || []]))
     }
     if (roleLevel(user.role) >= 5) {
       requests.push(api.get('/api/announcements').then(({ data }) => ['announcements', data.announcements || []]))
@@ -71,18 +79,32 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
         if (key === 'calls') setAdminCalls(data)
         if (key === 'reports') setReports(data)
         if (key === 'moderators') setModerators(data)
+        if (key === 'teacherApplications') setTeacherApplications(data)
+        if (key === 'pendingResources') setPendingResources(data)
+        if (key === 'teacherPosts') setTeacherPosts(data)
         if (key === 'logs') setLogs(data)
         if (key === 'platformSettings') setPlatformBanner(data.announcement_banner?.value || '')
         if (key === 'announcements') setAnnouncements(data)
         if (key === 'events') setEvents(data)
       })
     }).catch((error) => {
-      if (active) notify(errorText(error))
+      if (active) notify(uiText(errorText(error), language))
     }).finally(() => {
       if (active) setLoading(false)
     })
     return () => { active = false }
-  }, [notify, user.role])
+  }, [language, notify, user.role])
+
+  useEffect(() => {
+    if (user.role !== 'founder') return undefined
+    const refreshTeacherApplications = () => {
+      api.get('/api/admin/teacher-applications')
+        .then(({ data }) => setTeacherApplications(data.applications || []))
+        .catch((error) => notify(uiText(errorText(error), language)))
+    }
+    socket?.on('admin_notification', refreshTeacherApplications)
+    return () => socket?.off('admin_notification', refreshTeacherApplications)
+  }, [language, notify, user.role])
 
   useEffect(() => {
     if (activeSection !== 'chats' || !selectedChat) return undefined
@@ -94,7 +116,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       }).then(({ data }) => {
         if (active) setMessages(data.messages || [])
       }).catch((error) => {
-        if (active) notify(errorText(error))
+        if (active) notify(uiText(errorText(error), language))
       }).finally(() => {
         if (active) setMessagesLoading(false)
       })
@@ -103,7 +125,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       active = false
       window.clearTimeout(timer)
     }
-  }, [activeSection, selectedChat, messageQuery, notify])
+  }, [activeSection, language, selectedChat, messageQuery, notify])
 
   async function searchChats(event) {
     event.preventDefault()
@@ -111,7 +133,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       const { data } = await api.get('/api/admin/chats', { params: { search: chatQuery } })
       setChats(data.chats || [])
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -126,7 +148,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       setChats(data.chats || [])
       notify(uiText('تم حذف الرسالة من المحادثة', language))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -138,7 +160,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       onDataChanged()
       notify(uiText('تم حذف الحالة من لوحة الإدارة', language))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -147,7 +169,84 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       const { data } = await api.patch(`/api/admin/users/${userId}`, changes)
       setUsers((current) => current.map((entry) => entry.id === userId ? data.user : entry))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
+    }
+  }
+
+  async function reviewTeacherApplication(application, decision) {
+    const reason = decision === 'rejected'
+      ? window.prompt(uiText('اذكر سبب رفض طلب المعلم (اختياري):', language)) || ''
+      : ''
+    try {
+      await api.post(`/api/admin/teacher-applications/${application.id}/review`, { decision, reason })
+      setTeacherApplications((current) => current.map((entry) =>
+        entry.id === application.id
+          ? { ...entry, status: decision, rejection_reason: reason, reviewed_at: new Date().toISOString() }
+          : entry))
+      notify(uiText(decision === 'approved' ? 'تم اعتماد حساب المعلم' : 'تم رفض طلب المعلم', language))
+    } catch (error) {
+      notify(uiText(errorText(error), language))
+    }
+  }
+
+  async function deleteTeacherApplication(application) {
+    if (!window.confirm(uiText('حذف سجل طلب المعلم نهائيًا؟', language))) return
+    try {
+      await api.delete(`/api/admin/teacher-applications/${application.id}`)
+      setTeacherApplications((current) => current.filter((entry) => entry.id !== application.id))
+      notify(uiText('تم حذف سجل طلب المعلم', language))
+    } catch (error) {
+      notify(uiText(errorText(error), language))
+    }
+  }
+
+  async function reviewResource(resource, status) {
+    try {
+      await api.patch(`/api/admin/resources/${resource.id}/review`, { status })
+      setPendingResources((current) => current.map((entry) =>
+        entry.id === resource.id ? { ...entry, status, reviewedAt: new Date().toISOString() } : entry))
+      notify(uiText(status === 'approved' ? 'تم اعتماد المصدر التعليمي' : 'تم رفض المصدر التعليمي', language))
+      window.dispatchEvent(new Event('learning-content-changed'))
+      onDataChanged()
+    } catch (error) {
+      notify(uiText(errorText(error), language))
+    }
+  }
+
+  async function deleteResource(resource) {
+    if (!window.confirm(uiText('حذف هذا المصدر نهائيًا؟', language))) return
+    try {
+      await api.delete(`/api/admin/resources/${resource.id}`)
+      setPendingResources((current) => current.filter((entry) => entry.id !== resource.id))
+      notify(uiText('تم حذف المصدر التعليمي', language))
+      window.dispatchEvent(new Event('learning-content-changed'))
+      onDataChanged()
+    } catch (error) {
+      notify(uiText(errorText(error), language))
+    }
+  }
+
+  async function reviewTeacherPost(post, status) {
+    try {
+      await api.patch(`/api/admin/teacher-space/posts/${post.id}/review`, { status })
+      setTeacherPosts((current) => current.map((entry) =>
+        entry.id === post.id ? { ...entry, status, reviewedAt: new Date().toISOString() } : entry))
+      notify(uiText(status === 'approved' ? 'تم اعتماد منشور المعلم' : 'تم رفض منشور المعلم', language))
+      window.dispatchEvent(new Event('learning-content-changed'))
+    } catch (error) {
+      notify(uiText(errorText(error), language))
+    }
+  }
+
+  async function deleteTeacherPost(post) {
+    if (!window.confirm(uiText('حذف منشور المعلم نهائيًا؟', language))) return
+    try {
+      await api.delete(`/api/admin/teacher-space/posts/${post.id}`)
+      setTeacherPosts((current) => current.filter((entry) => entry.id !== post.id))
+      notify(uiText('تم حذف منشور المعلم', language))
+      window.dispatchEvent(new Event('learning-content-changed'))
+    } catch (error) {
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -156,7 +255,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       await api.patch(`/api/admin/reports/${reportId}`, { status })
       setReports((current) => current.map((report) => report.id === reportId ? { ...report, status } : report))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -169,7 +268,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       onDataChanged()
       notify(uiText('تم نشر الإعلان', language))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -182,7 +281,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       onDataChanged()
       notify(uiText('تم إنشاء الفعالية', language))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -194,7 +293,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       onPlatformBannerChanged(data.announcementBanner)
       notify(uiText('تم تحديث إعدادات المنصة', language))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -207,18 +306,18 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       onDataChanged()
       notify(uiText('تم حذف العنصر', language))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
   async function warnTarget(target) {
-    const reason = window.prompt(`${language === 'en' ? 'Reason for warning' : 'سبب توجيه إنذار إلى'} ${target.name}:`)
+    const reason = window.prompt(`${uiTextPair('سبب توجيه إنذار إلى', 'Reason for warning', language)} ${target.name}:`)
     if (!reason?.trim()) return
     try {
       await api.post(`/api/admin/users/${target.id}/warnings`, { reason: reason.trim() })
       notify(uiText('تم تسجيل الإنذار', language))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -227,19 +326,19 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
       await api.post(`/api/admin/users/${target.id}/verification-reminder`)
       notify(uiText('تم إرسال طلب تأكيد البريد؛ لن يُوقف الحساب تلقائيًا، ولا يمكنه تسجيل الدخول قبل التأكيد.', language))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
   async function permanentlyDeleteUser(target) {
-    const confirmation = window.prompt(`${language === 'en' ? 'This deletion cannot be undone. Enter the member email to confirm:' : 'حذف نهائي لا يمكن التراجع عنه. اكتب بريد العضو للتأكيد:'}\n${target.email}`)
+    const confirmation = window.prompt(`${uiTextPair('حذف نهائي لا يمكن التراجع عنه. اكتب بريد العضو للتأكيد:', 'This deletion cannot be undone. Enter the member email to confirm:', language)}\n${target.email}`)
     if (confirmation === null) return
     try {
       await api.delete(`/api/admin/users/${target.id}/permanent`, { data: { confirmEmail: confirmation } })
       setUsers((current) => current.filter((entry) => entry.id !== target.id))
       notify(uiText('تم حذف العضو وبياناته نهائيًا', language))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -255,21 +354,24 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
     ...(roleLevel(user.role) >= 2 ? [{ id: 'calls', label: 'سجل المكالمات' }] : []),
     ...(roleLevel(user.role) >= 2 ? [{ id: 'reports', label: 'البلاغات' }] : []),
     ...(roleLevel(user.role) >= 2 ? [{ id: 'moderators', label: 'فريق الإشراف' }] : []),
+    ...(roleLevel(user.role) >= 3 ? [{ id: 'resources', label: 'مراجعة المصادر' }] : []),
+    ...(roleLevel(user.role) >= 3 ? [{ id: 'teacher-posts', label: 'منشورات المعلمين' }] : []),
     ...(roleLevel(user.role) >= 5 ? [{ id: 'announcements', label: 'الإعلانات' }] : []),
     ...(roleLevel(user.role) >= 6 ? [{ id: 'events', label: 'الفعاليات' }] : []),
     ...(user.role === 'founder' ? [{ id: 'logs', label: 'سجل الإدارة' }] : []),
+    ...(user.role === 'founder' ? [{ id: 'teacher-applications', label: 'طلبات المعلمين' }] : []),
     ...(user.role === 'founder' ? [{ id: 'platform', label: 'إعدادات المنصة' }] : []),
   ]
 
   return (
-    <div className="admin-fullscreen" dir={language === 'en' ? 'ltr' : 'rtl'} role="dialog" aria-modal="true" aria-label={language === 'en' ? 'Admin panel' : 'لوحة الإدارة'}>
+    <div className="admin-fullscreen" dir={textDirection(language)} role="dialog" aria-modal="true" aria-label={uiTextPair('لوحة الإدارة', 'Admin panel', language)}>
       <header className="admin-fullscreen-header">
         <button type="button" className="secondary-button admin-back-button" onClick={onClose}>
-          <ArrowRight size={16} /> {language === 'en' ? 'Back to chats' : 'العودة إلى الدردشات'}
+          <ArrowRight size={16} /> {uiTextPair('العودة إلى الدردشات', 'Back to chats', language)}
         </button>
         <div className="admin-fullscreen-title">
           <Shield size={20} />
-          <h2>{language === 'en' ? 'Admin Dashboard' : 'لوحة الإدارة'}</h2>
+          <h2>{uiTextPair('لوحة الإدارة', 'Admin Dashboard', language)}</h2>
         </div>
         <span className="admin-role-pill">{uiText(user.roleLabel || 'رتبة الإدارة', language)} · L{roleLevel(user.role)}</span>
       </header>
@@ -345,7 +447,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
                           <article className="admin-message-record" key={message.id}>
                             <header>
                               <strong>{message.sender_name}</strong>
-                              <time>{new Date(message.created_at).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG')}</time>
+                              <time>{new Date(message.created_at).toLocaleString(language)}</time>
                             </header>
                             {message.is_deleted
                               ? <p className="deleted-message">{uiText('تم حذف هذه الرسالة', language)}</p>
@@ -400,7 +502,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
                         <strong>{status.userName}</strong>
                         <small>
                           {uiText(ROLE_CHOICES.find((item) => item.role === status.userRole)?.label || status.userRole, language)}
-                          {' · '}{new Date(status.createdAt).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG')}
+                          {' · '}{new Date(status.createdAt).toLocaleString(language)}
                         </small>
                       </div>
                       <span className="admin-status-views">{uiText('المشاهدات:', language)} {status.viewsCount}</span>
@@ -412,7 +514,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
                     {status.mediaUrl && status.mediaType?.startsWith('video/') && (
                       <video className="admin-status-media" src={resolveAssetUrl(status.mediaUrl)} controls preload="metadata" />
                     )}
-                    <small>{uiText('تنتهي في:', language)} {new Date(status.expiresAt).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG')}</small>
+                    <small>{uiText('تنتهي في:', language)} {new Date(status.expiresAt).toLocaleString(language)}</small>
                     {canDelete && (
                       <div className="admin-record-actions">
                         <button type="button" className="secondary-button danger" onClick={() => deleteAdminStatus(status)}>
@@ -453,7 +555,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
                     {' · '}{uiText(({ ringing: 'جارٍ الاتصال', answered: 'تم الرد', missed: 'لم يتم الرد', declined: 'مرفوضة', ended: 'انتهت' })[call.status] || call.status, language)}
                   </p>
                   <small>
-                    {call.participants || '—'} · {new Date(call.started_at).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG')}
+                    {call.participants || '—'} · {new Date(call.started_at).toLocaleString(language)}
                     {call.duration_seconds > 0 ? ` · ${formatDuration(call.duration_seconds)}` : ''}
                   </small>
                 </article>
@@ -512,14 +614,139 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
               )}
             </>
           )}
+          {activeSection === 'resources' && roleLevel(user.role) >= 3 && (
+            <section className="admin-data-list">
+              <div className="admin-section-heading">
+                <h3>{uiText('مراجعة المصادر التعليمية', language)}</h3>
+                <span>{pendingResources.length} {uiText('مصدر قيد الانتظار', language)}</span>
+              </div>
+              {pendingResources.map((resource) => (
+                <article className="admin-record" key={resource.id}>
+                  <strong>{resource.title}</strong>
+                  <p>{resource.description || resource.content || uiText('لا يوجد وصف نصي', language)}</p>
+                  <small>
+                    {resource.subject} · {resource.creatorName} · {resource.stage}
+                    {resource.creatorEmail ? ` · ${resource.creatorEmail}` : ''}
+                  </small>
+                  <div className="learning-pending">
+                    {resource.status === 'pending'
+                      ? uiText('معلق للمراجعة', language)
+                      : resource.status === 'approved'
+                        ? uiText('تمت الموافقة', language)
+                        : uiText('مرفوض', language)}
+                  </div>
+                  {resource.url && (
+                    <p>
+                      <a href={resolveAssetUrl(resource.url)} target="_blank" rel="noreferrer">
+                        {uiText('فتح المصدر', language)}
+                      </a>
+                    </p>
+                  )}
+                  <div className="admin-record-actions">
+                    {resource.status === 'pending' && (
+                      <>
+                        <button type="button" className="primary-button" onClick={() => reviewResource(resource, 'approved')}>
+                          <CheckCircle2 size={16} /> {uiText('موافقة', language)}
+                        </button>
+                        <button type="button" className="secondary-button" onClick={() => reviewResource(resource, 'rejected')}>
+                          {uiText('رفض', language)}
+                        </button>
+                      </>
+                    )}
+                    <button type="button" className="secondary-button" onClick={() => deleteResource(resource)}>
+                      <Trash2 size={15} /> {uiText('حذف', language)}
+                    </button>
+                  </div>
+                </article>
+              ))}
+              {!pendingResources.length && <p className="modal-hint">{uiText('لا توجد مصادر معلقة للمراجعة.', language)}</p>}
+            </section>
+          )}
+          {activeSection === 'teacher-posts' && roleLevel(user.role) >= 3 && (
+            <section className="admin-data-list">
+              <div className="admin-section-heading">
+                <h3>{uiText('منشورات المعلمين', language)}</h3>
+                <span>{teacherPosts.filter((post) => post.status === 'pending').length} {uiText('منشور قيد الانتظار', language)}</span>
+              </div>
+              {teacherPosts.map((post) => (
+                <article className="admin-record" key={post.id}>
+                  <strong>{post.title}</strong>
+                  <p>{post.body}</p>
+                  {post.resourceUrl && <a href={resolveAssetUrl(post.resourceUrl)} target="_blank" rel="noreferrer"><Link2 size={15} /> {uiText('فتح مرفق المحاضرة', language)}</a>}
+                  <small>{post.teacherName} · {new Date(post.createdAt).toLocaleString(language)}</small>
+                  <div className="learning-pending">
+                    {post.status === 'pending'
+                      ? uiText('معلق للمراجعة', language)
+                      : post.status === 'approved'
+                        ? uiText('تمت الموافقة', language)
+                        : uiText('مرفوض', language)}
+                  </div>
+                  <div className="admin-record-actions">
+                    {post.status === 'pending' && (
+                      <>
+                        <button type="button" className="primary-button" onClick={() => reviewTeacherPost(post, 'approved')}>
+                          <CheckCircle2 size={16} /> {uiText('موافقة', language)}
+                        </button>
+                        <button type="button" className="secondary-button" onClick={() => reviewTeacherPost(post, 'rejected')}>
+                          {uiText('رفض', language)}
+                        </button>
+                      </>
+                    )}
+                    <button type="button" className="secondary-button" onClick={() => deleteTeacherPost(post)}>
+                      <Trash2 size={15} /> {uiText('حذف', language)}
+                    </button>
+                  </div>
+                </article>
+              ))}
+              {!teacherPosts.length && <p className="modal-hint">{uiText('لا توجد منشورات معلقة أو مراجعة.', language)}</p>}
+            </section>
+          )}
+          {activeSection === 'teacher-applications' && user.role === 'founder' && (
+            <section className="admin-data-list">
+              <div className="admin-section-heading">
+                <h3>{uiText('طلبات المعلمين', language)}</h3>
+                <span>{teacherApplications.length} {uiText('طلب قيد الانتظار', language)}</span>
+              </div>
+              {teacherApplications.map((application) => (
+                <article className="admin-record" key={application.id}>
+                  <strong>{application.name}</strong>
+                  <p>{application.email}</p>
+                  <small>{new Date(application.created_at).toLocaleString(language)}</small>
+                  <div className="learning-pending">
+                    {application.status === 'pending'
+                      ? uiText('معلق للمراجعة', language)
+                      : application.status === 'approved'
+                        ? uiText('تمت الموافقة', language)
+                        : uiText('مرفوض', language)}
+                  </div>
+                  <div className="admin-record-actions">
+                    {application.status === 'pending' && (
+                      <>
+                        <button type="button" className="primary-button" onClick={() => reviewTeacherApplication(application, 'approved')}>
+                          <CheckCircle2 size={16} /> {uiText('موافقة', language)}
+                        </button>
+                        <button type="button" className="secondary-button" onClick={() => reviewTeacherApplication(application, 'rejected')}>
+                          {uiText('رفض', language)}
+                        </button>
+                      </>
+                    )}
+                    <button type="button" className="secondary-button" onClick={() => deleteTeacherApplication(application)}>
+                      <Trash2 size={15} /> {uiText('حذف', language)}
+                    </button>
+                  </div>
+                </article>
+              ))}
+              {!teacherApplications.length && <p className="modal-hint">{uiText('لا توجد طلبات معلقة.', language)}</p>}
+            </section>
+          )}
           {activeSection === 'reports' && (
             <section className="admin-data-list">
               <div className="admin-section-heading"><h3>{uiText('بلاغات الأعضاء', language)}</h3><span>{uiText('المفتوح:', language)} {reports.filter((report) => report.status === 'open').length}</span></div>
               {reports.map((report) => (
                 <article className="admin-record" key={report.id}>
-                  <strong>{report.reporter_name} {language === 'en' ? 'reported' : 'أبلغ عن'} {report.target_name}</strong>
+                  <strong>{report.reporter_name} {uiTextPair('أبلغ عن', 'reported', language)} {report.target_name}</strong>
                   <p>{report.reason}</p>
-                  <small>{new Date(report.created_at).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG')} · {uiText(({ open: 'مفتوح', reviewed: 'تمت مراجعته', dismissed: 'مغلق' })[report.status] || report.status, language)}</small>
+                  <small>{new Date(report.created_at).toLocaleString(language)} · {uiText(({ open: 'مفتوح', reviewed: 'تمت مراجعته', dismissed: 'مغلق' })[report.status] || report.status, language)}</small>
                   {report.status === 'open' && (
                     <div className="admin-record-actions">
                       <button type="button" className="secondary-button" onClick={() => reviewReport(report.id, 'reviewed')}>{uiText('تمت المراجعة', language)}</button>
@@ -555,7 +782,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
               {announcements.map((item) => (
                 <article className="admin-record" key={item.id}>
                   <strong>{item.title}</strong><p>{item.body}</p>
-                  <small>{item.author_name} · {new Date(item.created_at).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG')}</small>
+                  <small>{item.author_name} · {new Date(item.created_at).toLocaleString(language)}</small>
                   {(user.id === item.created_by || canManageRole(user, { id: item.created_by, role: item.author_role })) && (
                     <button type="button" className="secondary-button" onClick={() => deleteCommunityItem('announcement', item)}>{uiText('حذف الإعلان', language)}</button>
                   )}
@@ -575,7 +802,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
               {events.map((item) => (
                 <article className="admin-record" key={item.id}>
                   <strong>{item.title}</strong><p>{item.description}</p>
-                  <small>{item.author_name} · {item.starts_at ? new Date(item.starts_at).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG') : uiText('دون موعد محدد', language)}</small>
+                  <small>{item.author_name} · {item.starts_at ? new Date(item.starts_at).toLocaleString(language) : uiText('دون موعد محدد', language)}</small>
                   {(user.id === item.created_by || canManageRole(user, { id: item.created_by, role: item.author_role })) && (
                     <button type="button" className="secondary-button" onClick={() => deleteCommunityItem('event', item)}>{uiText('حذف الفعالية', language)}</button>
                   )}
@@ -589,7 +816,7 @@ export default function AdminModal({ user, language, onClose, notify, onPreview,
               {logs.map((log) => (
                 <article className="admin-record admin-log" key={log.id}>
                   <strong>{log.action}</strong><p>{log.details}</p>
-                  <small>{log.actor_email}{log.target_email ? ` ← ${log.target_email}` : ''} · {new Date(log.created_at).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG')}</small>
+                  <small>{log.actor_email}{log.target_email ? ` ← ${log.target_email}` : ''} · {new Date(log.created_at).toLocaleString(language)}</small>
                 </article>
               ))}
             </section>

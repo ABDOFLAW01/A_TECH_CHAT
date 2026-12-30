@@ -6,6 +6,7 @@ const {
 } = require('../config');
 const { buildIceServers } = require('../call-ice');
 const { now, signUploadUrl } = require('../utils');
+const { canAccessChat } = require('../education');
 
 const CALL_STATUSES = new Set(['answered', 'missed', 'declined', 'cancelled', 'ended']);
 
@@ -26,8 +27,10 @@ function createCallsRouter({ io }) {
        ORDER BY cl.id DESC LIMIT 100`,
       [req.userId, req.userId],
     );
+    const visibleRows = await Promise.all(rows.map(async (row) =>
+      (await canAccessChat(req.currentUser, row.chat_id)) ? row : null));
     res.json({
-      calls: rows.map((row) => ({
+      calls: visibleRows.filter(Boolean).map((row) => ({
         id: row.id,
         chatId: row.chat_id,
         chatType: row.chat_type,
@@ -71,6 +74,9 @@ function createCallsRouter({ io }) {
     }
     const member = await get('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?', [chatId, req.userId]);
     if (!member) return res.status(403).json({ error: 'ليس لديك وصول لهذه المحادثة' });
+    if (!(await canAccessChat(req.currentUser, chatId))) {
+      return res.status(403).json({ error: 'هذه المحادثة غير متاحة لمرحلتك التعليمية' });
+    }
     const existing = await get(
       "SELECT id FROM calls WHERE chat_id=? AND status IN ('ringing','answered') ORDER BY id DESC LIMIT 1",
       [chatId],
@@ -117,6 +123,9 @@ function createCallsRouter({ io }) {
       [call.chat_id, req.userId],
     );
     if (!member) return res.status(403).json({ error: 'ليس لديك وصول لهذه المكالمة' });
+    if (!(await canAccessChat(req.currentUser, call.chat_id))) {
+      return res.status(403).json({ error: 'هذه المكالمة غير متاحة لمرحلتك التعليمية' });
+    }
 
     if (['ended', 'missed', 'declined', 'cancelled'].includes(call.status)) {
       return res.json({

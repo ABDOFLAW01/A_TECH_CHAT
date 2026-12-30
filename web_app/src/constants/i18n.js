@@ -1,15 +1,19 @@
-import { CircleDot, MessageCircle, Phone, UsersRound } from 'lucide-react'
+import { Bot, BookOpen, CircleDot, GraduationCap, MessageCircle, Phone, Star, UsersRound } from 'lucide-react'
 
 export const TABS = [
   { id: 'chats', label: 'الدردشات', icon: MessageCircle },
   { id: 'updates', label: 'التحديثات', icon: CircleDot },
   { id: 'communities', label: 'المجتمعات', icon: UsersRound },
   { id: 'calls', label: 'المكالمات', icon: Phone },
+  { id: 'library', label: 'مكتبة المصادر', icon: BookOpen },
+  { id: 'teachers', label: 'أفضل المدرسين', icon: Star },
+  { id: 'teacher-space', label: 'الأستاذ', icon: GraduationCap },
+  { id: 'tutor', label: 'المعلم الذكي', icon: Bot },
 ]
 
 export const ACCENT_CHOICES = [
-  '#128c7e', '#075e54', '#25d366', '#2563eb',
-  '#7c3aed', '#db2777', '#ea580c', '#0891b2',
+  '#7791f4', '#66c4eb', '#6daff0', '#4b79e8',
+  '#8b7cf6', '#a18bfa', '#2f81f7', '#2dd4bf',
 ]
 
 export const ROLE_CHOICES = [
@@ -22,6 +26,18 @@ export const ROLE_CHOICES = [
   { role: 'arena_leader', label: 'قائد الساحة · 6', level: 6 },
   { role: 'founder_assistant', label: 'مساعد المؤسس · 7', level: 7 },
   { role: 'founder', label: 'المؤسس · 8', level: 8 },
+]
+
+export const LANGUAGE_CODES = [
+  'af', 'am', 'ar', 'as', 'az', 'be', 'bg', 'bn', 'bs', 'ca', 'ceb', 'co', 'cs', 'cy',
+  'da', 'de', 'dv', 'el', 'en', 'eo', 'es', 'et', 'eu', 'fa', 'fi', 'fj', 'fo', 'fr',
+  'fy', 'ga', 'gd', 'gl', 'gn', 'gu', 'ha', 'haw', 'he', 'hi', 'hmn', 'hr', 'ht', 'hu',
+  'hy', 'id', 'ig', 'is', 'it', 'ja', 'jv', 'ka', 'kk', 'km', 'kn', 'ko', 'ku', 'ky',
+  'la', 'lb', 'lo', 'lt', 'lv', 'mg', 'mi', 'mk', 'ml', 'mn', 'mr', 'ms', 'mt', 'my',
+  'ne', 'nl', 'no', 'ny', 'or', 'pa', 'pl', 'ps', 'pt', 'ro', 'ru', 'sd', 'si', 'sk',
+  'sl', 'sm', 'sn', 'so', 'sq', 'sr', 'st', 'su', 'sv', 'sw', 'ta', 'te', 'tg', 'th',
+  'tl', 'tr', 'tt', 'ug', 'uk', 'ur', 'uz', 'vi', 'xh', 'yi', 'yo', 'zh', 'zh-CN',
+  'zh-TW', 'zu',
 ]
 
 export const ENGLISH_UI_TEXT = {
@@ -275,7 +291,104 @@ export const ENGLISH_UI_TEXT = {
 }
 
 export function uiText(text, language) {
-  return language === 'en' ? ENGLISH_UI_TEXT[text] || text : text
+  const hasEnglishTranslation = Object.prototype.hasOwnProperty.call(ENGLISH_UI_TEXT, text)
+  const english = ENGLISH_UI_TEXT[text] || text
+  if (language === 'ar') return text
+  if (language === 'en') {
+    if (hasEnglishTranslation) return english
+    if (!englishUiTranslationSources.has(english)) {
+      englishUiTranslationSources.add(english)
+      scheduleUiTranslationNotification()
+    }
+    return getUiTranslation(language, english) || english
+  }
+  registerUiSource(english)
+  return getUiTranslation(language, english) || english
+}
+
+const uiTranslationCache = new Map()
+const uiTranslationSources = new Set()
+const englishUiTranslationSources = new Set()
+const uiTranslationListeners = new Set()
+let uiTranslationRevision = 0
+let notificationScheduled = false
+
+function notifyUiTranslationListeners() {
+  uiTranslationRevision += 1
+  uiTranslationListeners.forEach((listener) => listener())
+}
+
+function scheduleUiTranslationNotification() {
+  if (notificationScheduled) return
+  notificationScheduled = true
+  queueMicrotask(() => {
+    notificationScheduled = false
+    notifyUiTranslationListeners()
+  })
+}
+
+function registerUiSource(text) {
+  if (!text || uiTranslationSources.has(text)) return
+  uiTranslationSources.add(text)
+  scheduleUiTranslationNotification()
+}
+
+export function uiTextPair(arabic, english, language) {
+  if (language === 'ar') return arabic
+  if (language === 'en') return english
+  registerUiSource(english)
+  return getUiTranslation(language, english) || english
+}
+
+export function setUiTranslations(language, translations) {
+  const current = uiTranslationCache.get(language) || new Map()
+  for (const [source, translated] of Object.entries(translations)) {
+    if (typeof translated === 'string' && translated) current.set(source, translated)
+  }
+  uiTranslationCache.set(language, current)
+  notifyUiTranslationListeners()
+}
+
+export function getUiTranslation(language, source) {
+  return uiTranslationCache.get(language)?.get(source) || null
+}
+
+export function getUiTranslationSources(language) {
+  return language === 'en' ? [...englishUiTranslationSources] : [...uiTranslationSources]
+}
+
+export function subscribeUiTranslations(listener) {
+  uiTranslationListeners.add(listener)
+  return () => uiTranslationListeners.delete(listener)
+}
+
+export function getUiTranslationRevision() {
+  return uiTranslationRevision
+}
+
+export function normalizeLanguageCode(value) {
+  const requested = String(value || '').trim().replace('_', '-')
+  const exact = LANGUAGE_CODES.find((code) => code.toLowerCase() === requested.toLowerCase())
+  if (exact) return exact
+  const requestedBase = requested.split('-')[0].toLowerCase()
+  const aliases = { fil: 'tl', iw: 'he', in: 'id', ji: 'yi' }
+  const baseLanguage = aliases[requestedBase] || requestedBase
+  if (LANGUAGE_CODES.includes(baseLanguage)) return baseLanguage
+  return /^[a-z]{2,3}$/.test(baseLanguage) ? baseLanguage : 'ar'
+}
+
+export function languageLabel(code) {
+  try {
+    return new Intl.DisplayNames([code], { type: 'language' }).of(code) || code
+  } catch {
+    return code
+  }
+}
+
+export function textDirection(language) {
+  return ['ar', 'fa', 'he', 'ur', 'ps', 'sd', 'ug', 'yi', 'dv'].includes(
+    String(language || '').split('-')[0].toLowerCase(),
+  ) ? 'rtl' : 'ltr'
 }
 
 export function roleLevel(role) {

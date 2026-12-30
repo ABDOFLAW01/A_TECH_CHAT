@@ -9,6 +9,7 @@ const { all, get, run } = require('../db');
 const { authMiddleware } = require('../middleware');
 const { upload } = require('../upload');
 const { isValidHexColor, now, publicUser, safeUnlinkUpload } = require('../utils');
+const { EDUCATION_STAGES, canViewAllStages } = require('../education');
 
 const router = express.Router();
 
@@ -31,7 +32,7 @@ router.patch('/api/users/me', authMiddleware, async (req, res) => {
   if (!['light', 'dark'].includes(theme)) {
     return res.status(400).json({ error: 'اختيار المظهر غير صالح' });
   }
-  if (!['ar', 'en'].includes(language)) {
+  if (!/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(language)) {
     return res.status(400).json({ error: 'اختيار اللغة غير صالح' });
   }
   if (!isValidHexColor(accentColor)) {
@@ -40,6 +41,26 @@ router.patch('/api/users/me', authMiddleware, async (req, res) => {
   await run(
     'UPDATE users SET name=?,about=?,theme=?,language=?,accent_color=? WHERE id=?',
     [name, about, theme, language, accentColor, req.userId],
+  );
+  const updated = await get('SELECT * FROM users WHERE id=?', [req.userId]);
+  res.json({ user: publicUser(updated) });
+});
+
+router.patch('/api/users/me/education-stage', authMiddleware, async (req, res) => {
+  if (req.currentUser.account_type !== 'student') {
+    return res.status(403).json({ error: 'اختيار المرحلة متاح لحسابات الطلاب فقط' });
+  }
+  if (req.currentUser.education_stage) {
+    return res.status(409).json({ error: 'تم اختيار المرحلة التعليمية لهذا الحساب بالفعل' });
+  }
+  const stage = String(req.body.stage || '');
+  if (!EDUCATION_STAGES.includes(stage)) {
+    return res.status(400).json({ error: 'اختر مرحلة تعليمية صالحة' });
+  }
+  await run('UPDATE users SET education_stage=? WHERE id=?', [stage, req.userId]);
+  await run(
+    "UPDATE communities SET education_stage=? WHERE created_by=? AND education_stage=''",
+    [stage, req.userId],
   );
   const updated = await get('SELECT * FROM users WHERE id=?', [req.userId]);
   res.json({ user: publicUser(updated) });
@@ -184,10 +205,36 @@ router.patch('/api/users/me/status', authMiddleware, async (req, res) => {
 router.get('/api/users', authMiddleware, async (req, res) => {
   const search = `%${String(req.query.search || '').trim()}%`;
   const users = await all(
-    'SELECT * FROM users WHERE id != ? AND is_active=1 AND (name LIKE ? OR email LIKE ?) ORDER BY name LIMIT 100',
+    `SELECT id,name,avatar_url,about,location,role,account_type,education_stage,
+       teacher_approval_status,is_online,last_seen
+     FROM users WHERE id != ? AND is_active=1 AND email_verified=1
+       AND (name LIKE ? OR email LIKE ?) ORDER BY name LIMIT 100`,
     [req.userId, search, search],
   );
-  res.json({ users: users.map(publicUser) });
+  const visibleUsers = canViewAllStages(req.currentUser)
+    ? users
+    : users.filter((candidate) =>
+      (candidate.account_type === 'teacher' &&
+        candidate.teacher_approval_status === 'approved' && candidate.role === 'teacher') ||
+      (req.currentUser.account_type === 'student' &&
+        candidate.account_type === 'student' &&
+        candidate.education_stage === req.currentUser.education_stage));
+  res.json({
+    users: visibleUsers.map((candidate) => ({
+      id: candidate.id,
+      name: candidate.name,
+      avatarUrl: publicUser(candidate).avatarUrl,
+      about: candidate.about || '',
+      location: candidate.location || '',
+      role: candidate.role,
+      roleLabel: publicUser(candidate).roleLabel,
+      roleLevel: publicUser(candidate).roleLevel,
+      accountType: candidate.account_type,
+      educationStage: candidate.education_stage,
+      isOnline: Boolean(candidate.is_online),
+      lastSeen: candidate.last_seen,
+    })),
+  });
 });
 
 module.exports = router;

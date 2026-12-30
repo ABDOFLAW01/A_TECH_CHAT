@@ -8,12 +8,26 @@ const { all, get, run } = require('../db');
 const { authMiddleware } = require('../middleware');
 const { roleLevel } = require('../roles');
 const { upload } = require('../upload');
+const { canAccessChat, canChatWithUsers } = require('../education');
 const {
   decorateChat, decorateMessage, now, safeUnlinkUpload, signUploadUrl,
 } = require('../utils');
 
 function createChatsRouter({ broadcastNewMessage, toggleMessageReaction, io }) {
   const router = express.Router();
+
+  router.use('/api/chats/:chatId', authMiddleware, async (req, res, next) => {
+    const chatId = Number(req.params.chatId);
+    if (!Number.isSafeInteger(chatId) || chatId <= 0) return next();
+    const member = await get(
+      'SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?',
+      [chatId, req.userId],
+    );
+    if (member && !(await canAccessChat(req.currentUser, chatId))) {
+      return res.status(403).json({ error: 'هذه المحادثة غير متاحة لمرحلتك التعليمية' });
+    }
+    next();
+  });
 
   async function validateReplyTo(chatId, rawReplyTo) {
     if (!rawReplyTo) return { valid: true, value: null };
@@ -33,8 +47,12 @@ function createChatsRouter({ broadcastNewMessage, toggleMessageReaction, io }) {
     if (!Number.isSafeInteger(recipientId) || recipientId <= 0 || recipientId === req.userId) {
       return res.status(400).json({ error: 'اختر مستخدمًا آخر لبدء المحادثة' });
     }
-    const recipient = await get('SELECT id FROM users WHERE id = ?', [recipientId]);
+    const recipient = await get('SELECT * FROM users WHERE id = ?', [recipientId]);
     if (!recipient) return res.status(404).json({ error: 'المستخدم غير موجود' });
+    if (!canChatWithUsers(req.currentUser, recipient) ||
+        !canChatWithUsers(recipient, req.currentUser)) {
+      return res.status(403).json({ error: 'المحادثة متاحة لزملاء مرحلتك والمعلمين المعتمدين فقط' });
+    }
 
     const memberIds = [req.userId, recipientId].sort((left, right) => left - right);
     const directKey = `${memberIds[0]}:${memberIds[1]}`;
@@ -82,6 +100,15 @@ function createChatsRouter({ broadcastNewMessage, toggleMessageReaction, io }) {
     const memberIds = [...new Set([req.userId, ...rawMembers.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)])];
     if (name.length < 2 || name.length > 80) {
       return res.status(400).json({ error: 'اسم المجموعة يجب أن يكون بين حرفين و80 حرفًا' });
+    }
+    const members = await all(
+      `SELECT * FROM users WHERE id IN (${memberIds.map(() => '?').join(',')})`,
+      memberIds,
+    );
+    if (members.length !== memberIds.length ||
+        members.some((member) => !canChatWithUsers(req.currentUser, member) ||
+          !canChatWithUsers(member, req.currentUser))) {
+      return res.status(403).json({ error: 'تضم المجموعة طلابًا من مرحلة مختلفة أو حسابًا غير معتمد' });
     }
     const createdAt = now();
     const result = await run(
@@ -226,7 +253,9 @@ function createChatsRouter({ broadcastNewMessage, toggleMessageReaction, io }) {
        ORDER BY COALESCE(last_message_time,c.created_at) DESC`,
       [req.userId, req.userId, req.userId, req.userId, req.userId],
     );
-    res.json({ chats: chats.map(decorateChat) });
+    const visibleChats = await Promise.all(chats.map(async (chat) =>
+      (await canAccessChat(req.currentUser, chat.id)) ? chat : null));
+    res.json({ chats: visibleChats.filter(Boolean).map(decorateChat) });
   });
 
   router.get('/api/chats/:chatId/messages', authMiddleware, async (req, res) => {
@@ -333,6 +362,9 @@ function createChatsRouter({ broadcastNewMessage, toggleMessageReaction, io }) {
       [message.chat_id, req.userId],
     );
     if (!member) return res.status(403).json({ error: 'ليس لديك وصول لهذه المحادثة' });
+    if (!(await canAccessChat(req.currentUser, message.chat_id))) {
+      return res.status(403).json({ error: 'هذه المحادثة غير متاحة لمرحلتك التعليمية' });
+    }
 
     const update = await run(
       "UPDATE messages SET text='تم حذف هذه الرسالة',file_url=NULL,file_name=NULL,file_type=NULL,is_deleted=1 WHERE id=? AND sender_id=? AND is_deleted=0",
@@ -370,6 +402,9 @@ function createChatsRouter({ broadcastNewMessage, toggleMessageReaction, io }) {
       [message.chat_id, req.userId],
     );
     if (!member) return res.status(403).json({ error: 'ليس لديك وصول لهذه الرسالة' });
+    if (!(await canAccessChat(req.currentUser, message.chat_id))) {
+      return res.status(403).json({ error: 'هذه المحادثة غير متاحة لمرحلتك التعليمية' });
+    }
     const existing = await get(
       'SELECT 1 FROM user_message_flags WHERE user_id=? AND message_id=? AND flag=?',
       [req.userId, messageId, flag],
@@ -407,6 +442,10 @@ function createChatsRouter({ broadcastNewMessage, toggleMessageReaction, io }) {
     );
     if (!sourceMember || !targetMember) {
       return res.status(403).json({ error: 'يجب أن تكون عضوًا في المحادثتين لإعادة التوجيه' });
+    }
+    if (!(await canAccessChat(req.currentUser, source.chat_id)) ||
+        !(await canAccessChat(req.currentUser, chatId))) {
+      return res.status(403).json({ error: 'إحدى المحادثتين غير متاحة لمرحلتك التعليمية' });
     }
     if (!source.text && !source.file_url) {
       return res.status(400).json({ error: 'لا يمكن إعادة توجيه هذه الرسالة' });
@@ -501,6 +540,61 @@ function createChatsRouter({ broadcastNewMessage, toggleMessageReaction, io }) {
     const message = await get(
       `SELECT m.*, u.name AS sender_name,u.avatar_url AS sender_avatar_url,u.role AS sender_role FROM messages m
        JOIN users u ON u.id=m.sender_id WHERE m.id=?`,
+      [result.id],
+    );
+    const decorated = decorateMessage(message);
+    await broadcastNewMessage(chatId, decorated);
+    res.status(201).json({ message: decorated });
+  });
+
+  router.post('/api/chats/:chatId/attachments', authMiddleware, async (req, res) => {
+    const chatId = Number(req.params.chatId);
+    const attachmentId = String(req.body.attachmentId || '');
+    const text = String(req.body.text || '').trim() || null;
+    const attachment = await get(
+      `SELECT * FROM attachments
+       WHERE id=? AND user_id=? AND chat_id=? AND purpose='chat' AND status='ready'`,
+      [attachmentId, req.userId, chatId],
+    );
+    if (!attachment || !attachment.storage_path) {
+      return res.status(404).json({ error: 'المرفق غير جاهز أو غير متاح لهذه المحادثة' });
+    }
+    if (text && text.length > maxMessageLength) {
+      return res.status(400).json({ error: `نص الرسالة لا يتجاوز ${maxMessageLength} حرفًا` });
+    }
+    const replyCheck = await validateReplyTo(chatId, req.body.replyTo);
+    if (!replyCheck.valid) return res.status(400).json({ error: replyCheck.error });
+
+    await run('BEGIN IMMEDIATE');
+    let result;
+    try {
+      result = await run(
+        `INSERT INTO messages(chat_id,sender_id,text,file_url,file_name,file_type,reply_to,status,created_at)
+         VALUES(?,?,?,?,?,?,?,'sent',?)`,
+        [
+          chatId,
+          req.userId,
+          text,
+          attachment.storage_path,
+          attachment.file_name,
+          attachment.mime_type,
+          replyCheck.value,
+          now(),
+        ],
+      );
+      const linked = await run(
+        'UPDATE attachments SET message_id=?,updated_at=? WHERE id=? AND user_id=? AND status=?',
+        [String(result.id), now(), attachmentId, req.userId, 'ready'],
+      );
+      if (!linked.changes) throw new Error('تعذر ربط المرفق برسالة المحادثة');
+      await run('COMMIT');
+    } catch (error) {
+      await run('ROLLBACK');
+      throw error;
+    }
+    const message = await get(
+      `SELECT m.*,u.name AS sender_name,u.avatar_url AS sender_avatar_url,u.role AS sender_role
+       FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.id=?`,
       [result.id],
     );
     const decorated = decorateMessage(message);

@@ -25,6 +25,7 @@
 import React, { useMemo } from 'react'
 import { Search, X, Plus } from 'lucide-react'
 import ChatListItem from '../chat/ChatListItem'
+import { textDirection, uiTextPair } from '../../constants/i18n'
 import './ChatSidebar.css'
 
 export default function ChatSidebar({
@@ -69,7 +70,7 @@ export default function ChatSidebar({
   const t = strings[language] || strings.ar
 
   return (
-    <div className="chat-sidebar" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+    <div className="chat-sidebar" dir={textDirection(language)}>
       {/* Search Bar */}
       <div className="chat-sidebar__search">
         <div className="chat-sidebar__search-input-wrapper">
@@ -118,7 +119,7 @@ export default function ChatSidebar({
       <button
         className="chat-sidebar__fab"
         onClick={() => onNewChat?.()}
-        aria-label={language === 'ar' ? 'محادثة جديدة' : 'New chat'}
+        aria-label={uiTextPair('محادثة جديدة', 'New chat', language)}
         type="button"
       >
         <Plus size={24} />

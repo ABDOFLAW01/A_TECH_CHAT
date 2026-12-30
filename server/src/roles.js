@@ -4,6 +4,7 @@ const FOUNDER_EMAIL = founderEmail;
 
 const ROLES = Object.freeze({
   user: { level: 0, label: 'عضو' },
+  teacher: { level: 0, label: 'معلم' },
   moderator: { level: 1, label: 'مراقب' },
   senior_moderator: { level: 2, label: 'كبير المراقبين' },
   supervisor: { level: 3, label: 'مشرف' },
@@ -23,7 +24,7 @@ function canAssignRole(actor, target, nextRole) {
   const targetLevel = roleLevel(target.role);
   const nextLevel = roleLevel(nextRole);
   if (!actorLevel || !ROLES[nextRole] || actor.id === target.id ||
-      targetLevel >= actorLevel || nextRole === 'founder') {
+      targetLevel >= actorLevel || nextRole === 'founder' || nextRole === 'teacher') {
     return false;
   }
 

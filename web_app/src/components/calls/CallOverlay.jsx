@@ -1,3 +1,4 @@
+import { uiTextPair } from '../../constants/i18n.js'
 import { useEffect, useRef } from 'react'
 import {
   Camera, CameraOff, Mic, MicOff, Phone, PhoneOff, Video,
@@ -25,18 +26,18 @@ export default function CallOverlay({
   const call = activeCall || incomingCall
   const isIncoming = !activeCall && Boolean(incomingCall)
   const isVideo = call?.type === 'video'
-  const peerName = call?.chatName || call?.callerName || (language === 'en' ? 'Contact' : 'جهة الاتصال')
+  const peerName = call?.chatName || call?.callerName || (uiTextPair('جهة الاتصال', 'Contact', language))
   const peerAvatar = call?.avatarUrl || call?.peerAvatarUrl || call?.callerAvatarUrl || null
   const phase = activeCall?.phase
   const phaseLabel = isIncoming
-    ? (language === 'en' ? 'Incoming call' : 'مكالمة واردة')
+    ? (uiTextPair('مكالمة واردة', 'Incoming call', language))
     : phase === 'connected'
       ? `${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, '0')}`
       : phase === 'ringing'
-        ? (language === 'en' ? 'Calling…' : 'جارٍ الاتصال…')
+        ? (uiTextPair('جارٍ الاتصال…', 'Calling…', language))
         : phase === 'failed'
-          ? (language === 'en' ? 'Connection failed' : 'فشل الاتصال')
-        : (language === 'en' ? 'Connecting…' : 'جارٍ توصيل المكالمة…')
+          ? (uiTextPair('فشل الاتصال', 'Connection failed', language))
+        : (uiTextPair('جارٍ توصيل المكالمة…', 'Connecting…', language))
 
   useEffect(() => {
     if (remoteVideo.current) remoteVideo.current.srcObject = remoteStream || null
@@ -48,7 +49,7 @@ export default function CallOverlay({
 
   return (
     <div className={`call-overlay-backdrop ${isVideo && activeCall ? 'video-call-backdrop' : ''}`}>
-      <section className={`call-overlay ${isVideo && activeCall ? 'video-call-overlay' : ''}`} role="dialog" aria-modal="true" aria-label={language === 'en' ? 'Call' : 'المكالمة'}>
+      <section className={`call-overlay ${isVideo && activeCall ? 'video-call-overlay' : ''}`} role="dialog" aria-modal="true" aria-label={uiTextPair('المكالمة', 'Call', language)}>
         {isVideo && activeCall && (
           <div className="call-video-stage">
             {remoteStream
@@ -69,32 +70,32 @@ export default function CallOverlay({
         <p className="call-phase">
           {isVideo ? <Video size={15} /> : <Phone size={15} />}
           {phaseLabel}
-          {isIncoming && isVideo && ` · ${language === 'en' ? 'Video' : 'فيديو'}`}
+          {isIncoming && isVideo && ` · ${uiTextPair('فيديو', 'Video', language)}`}
         </p>
 
         {isIncoming ? (
           <div className="call-controls incoming-call-controls">
             <button type="button" className="call-control reject-call" onClick={onReject}>
-              <PhoneOff size={21} /><span>{language === 'en' ? 'Decline' : 'رفض'}</span>
+              <PhoneOff size={21} /><span>{uiTextPair('رفض', 'Decline', language)}</span>
             </button>
             <button type="button" className="call-control accept-call" onClick={onAccept}>
-              <Phone size={21} /><span>{language === 'en' ? 'Answer' : 'رد'}</span>
+              <Phone size={21} /><span>{uiTextPair('رد', 'Answer', language)}</span>
             </button>
           </div>
         ) : (
           <div className="call-controls">
-            <button type="button" className={`call-control ${muted ? 'control-active' : ''}`} onClick={onToggleMute} title={muted ? (language === 'en' ? 'Unmute' : 'فتح الميكروفون') : (language === 'en' ? 'Mute' : 'كتم الميكروفون')}>
+            <button type="button" className={`call-control ${muted ? 'control-active' : ''}`} onClick={onToggleMute} title={muted ? (uiTextPair('فتح الميكروفون', 'Unmute', language)) : (uiTextPair('كتم الميكروفون', 'Mute', language))}>
               {muted ? <MicOff size={20} /> : <Mic size={20} />}
-              <span>{muted ? (language === 'en' ? 'Unmute' : 'فتح الصوت') : (language === 'en' ? 'Mute' : 'كتم')}</span>
+              <span>{muted ? (uiTextPair('فتح الصوت', 'Unmute', language)) : (uiTextPair('كتم', 'Mute', language))}</span>
             </button>
             {isVideo && (
-              <button type="button" className={`call-control ${!cameraEnabled ? 'control-active' : ''}`} onClick={onToggleCamera} title={cameraEnabled ? (language === 'en' ? 'Turn camera off' : 'إيقاف الكاميرا') : (language === 'en' ? 'Turn camera on' : 'تشغيل الكاميرا')}>
+              <button type="button" className={`call-control ${!cameraEnabled ? 'control-active' : ''}`} onClick={onToggleCamera} title={cameraEnabled ? (uiTextPair('إيقاف الكاميرا', 'Turn camera off', language)) : (uiTextPair('تشغيل الكاميرا', 'Turn camera on', language))}>
                 {cameraEnabled ? <Camera size={20} /> : <CameraOff size={20} />}
-                <span>{cameraEnabled ? (language === 'en' ? 'Camera' : 'الكاميرا') : (language === 'en' ? 'Camera off' : 'الكاميرا مغلقة')}</span>
+                <span>{cameraEnabled ? (uiTextPair('الكاميرا', 'Camera', language)) : (uiTextPair('الكاميرا مغلقة', 'Camera off', language))}</span>
               </button>
             )}
             <button type="button" className="call-control reject-call" onClick={onHangup}>
-              <PhoneOff size={21} /><span>{language === 'en' ? 'End call' : 'إنهاء'}</span>
+              <PhoneOff size={21} /><span>{uiTextPair('إنهاء', 'End call', language)}</span>
             </button>
           </div>
         )}

@@ -1,8 +1,46 @@
 import { API_URL } from '../services/api'
 import { uiText } from '../constants/i18n'
 
+const scrollFrames = new WeakMap()
+
+export function smoothScrollToBottom(element, duration = 700) {
+  if (!element) return () => {}
+  const previousFrame = scrollFrames.get(element)
+  if (previousFrame) cancelAnimationFrame(previousFrame)
+
+  const start = element.scrollTop
+  const distance = Math.max(0, element.scrollHeight - element.clientHeight - start)
+  if (distance < 2) return () => {}
+
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const animationDuration = reducedMotion ? 0 : duration
+  let frame = 0
+  let startedAt
+  const animate = (timestamp) => {
+    if (startedAt === undefined) startedAt = timestamp
+    const progress = animationDuration
+      ? Math.min((timestamp - startedAt) / animationDuration, 1)
+      : 1
+    const eased = 1 - ((1 - progress) ** 3)
+    element.scrollTop = start + (distance * eased)
+    if (progress < 1) {
+      frame = requestAnimationFrame(animate)
+      scrollFrames.set(element, frame)
+    } else {
+      scrollFrames.delete(element)
+    }
+  }
+  frame = requestAnimationFrame(animate)
+  scrollFrames.set(element, frame)
+  return () => {
+    cancelAnimationFrame(frame)
+    if (scrollFrames.get(element) === frame) scrollFrames.delete(element)
+  }
+}
+
 export function errorText(error) {
-  return error?.response?.data?.error || 'تعذر الاتصال بالسيرفر. تأكد أنه يعمل على المنفذ 3000.'
+  return error?.response?.data?.message || error?.response?.data?.error ||
+    'تعذر الاتصال بالسيرفر. تأكد أنه يعمل على المنفذ 3000.'
 }
 
 export function resolveAssetUrl(url) {
@@ -63,7 +101,7 @@ export function formatTime(value, language = 'ar') {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  return new Intl.DateTimeFormat(language === 'en' ? 'en-US' : 'ar-EG', {
+  return new Intl.DateTimeFormat(language || 'ar-EG', {
     hour: '2-digit',
     minute: '2-digit',
   }).format(date)

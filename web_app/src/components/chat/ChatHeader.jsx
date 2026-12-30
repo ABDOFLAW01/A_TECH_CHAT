@@ -1,6 +1,6 @@
 import { ArrowLeft, MoreVertical, Phone, Search, Video } from 'lucide-react'
 import Avatar from '../common/Avatar'
-import { uiText } from '../../constants/i18n'
+import { uiText, uiTextPair } from '../../constants/i18n'
 import { formatTime } from '../../utils/chat'
 
 export default function ChatHeader({
@@ -19,7 +19,7 @@ export default function ChatHeader({
   const subtitle = typing
     ? uiText('يكتب الآن…', language)
     : chat.type === 'group'
-      ? `${chat.member_count || 0} ${language === 'en' ? 'members' : 'أعضاء'}`
+      ? `${chat.member_count || 0} ${uiTextPair('أعضاء', 'members', language)}`
       : chat.peer_is_online
         ? uiText('متصل الآن', language)
         : `${uiText('آخر ظهور', language)} ${formatTime(chat.peer_last_seen, language) || uiText('غير متاح', language)}`

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { textDirection, uiTextPair } from '../../constants/i18n';
 import './AppHeader.css';
 
 /**
@@ -84,21 +85,19 @@ const AppHeader = ({
    * Get placeholder text based on language
    */
   const getSearchPlaceholder = () => {
-    return language === 'ar' 
-      ? 'ابحث...' 
-      : 'Search...';
+    return uiTextPair('ابحث...', 'Search...', language);
   };
 
   return (
-    <header className="app-header" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+    <header className="app-header" dir={textDirection(language)}>
       <div className="app-header-container">
         {/* Left section (menu on the far left) */}
         <div className="app-header-left">
           <button
             className="app-header-menu-button icon-button"
             onClick={handleMenuClick}
-            aria-label={language === 'ar' ? 'القائمة' : 'Menu'}
-            title={language === 'ar' ? 'الإعدادات والخيارات' : 'Settings and options'}
+            aria-label={uiTextPair('القائمة', 'Menu', language)}
+            title={uiTextPair('الإعدادات والخيارات', 'Settings and options', language)}
           >
             <svg
               className="icon"
@@ -118,8 +117,8 @@ const AppHeader = ({
             <button
               className="app-header-search-button icon-button"
               onClick={handleSearchIconClick}
-              aria-label={language === 'ar' ? 'بحث' : 'Search'}
-              title={language === 'ar' ? 'البحث في المحادثات' : 'Search conversations'}
+              aria-label={uiTextPair('بحث', 'Search', language)}
+              title={uiTextPair('البحث في المحادثات', 'Search conversations', language)}
             >
               <svg
                 className="icon"
@@ -153,14 +152,14 @@ const AppHeader = ({
                   value={searchQuery}
                   onChange={handleSearchChange}
                   autoFocus
-                  aria-label={language === 'ar' ? 'حقل البحث' : 'Search field'}
+                  aria-label={uiTextPair('حقل البحث', 'Search field', language)}
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     className="search-clear-button icon-button"
                     onClick={handleSearchClose}
-                    aria-label={language === 'ar' ? 'مسح البحث' : 'Clear search'}
+                    aria-label={uiTextPair('مسح البحث', 'Clear search', language)}
                   >
                     <svg
                       className="icon"
@@ -177,7 +176,7 @@ const AppHeader = ({
                   type="button"
                   className="search-close-button icon-button"
                   onClick={handleSearchClose}
-                  aria-label={language === 'ar' ? 'إغلاق البحث' : 'Close search'}
+                  aria-label={uiTextPair('إغلاق البحث', 'Close search', language)}
                 >
                   <svg
                     className="icon"

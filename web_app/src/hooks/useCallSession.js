@@ -1,3 +1,4 @@
+import { uiText, uiTextPair } from '../constants/i18n.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, connectSocket, socket } from '../services/api'
 import { errorText } from '../utils/chat'
@@ -10,21 +11,15 @@ function mediaErrorText(error, language) {
     !navigator.mediaDevices?.getUserMedia ||
     typeof RTCPeerConnection === 'undefined'
   ) {
-    return language === 'en'
-      ? 'Calls require a supported browser and a secure connection.'
-      : 'المكالمات تحتاج متصفحًا مدعومًا واتصالًا آمنًا.'
+    return uiTextPair('المكالمات تحتاج متصفحًا مدعومًا واتصالًا آمنًا.', 'Calls require a supported browser and a secure connection.', language)
   }
   if (error?.name === 'NotAllowedError' || error?.name === 'PermissionDeniedError') {
-    return language === 'en'
-      ? 'Allow microphone and camera access to place the call.'
-      : 'اسمح باستخدام الميكروفون والكاميرا لبدء المكالمة.'
+    return uiTextPair('اسمح باستخدام الميكروفون والكاميرا لبدء المكالمة.', 'Allow microphone and camera access to place the call.', language)
   }
   if (error?.name === 'NotFoundError' || error?.name === 'DevicesNotFoundError') {
-    return language === 'en'
-      ? 'No microphone or camera was found.'
-      : 'لم يتم العثور على ميكروفون أو كاميرا.'
+    return uiTextPair('لم يتم العثور على ميكروفون أو كاميرا.', 'No microphone or camera was found.', language)
   }
-  return errorText(error)
+  return uiText(errorText(error), language)
 }
 
 export default function useCallSession({ user, chats, language, notify, refreshCalls }) {
@@ -77,7 +72,7 @@ export default function useCallSession({ user, chats, language, notify, refreshC
       await context.resume()
     } catch (error) {
       await context.close()
-      if (error?.name !== 'NotAllowedError') notify(errorText(error))
+      if (error?.name !== 'NotAllowedError') notify(uiText(errorText(error), language))
       return
     }
     const gain = context.createGain()
@@ -105,7 +100,7 @@ export default function useCallSession({ user, chats, language, notify, refreshC
       oscillators,
       timer: window.setInterval(ringPulse, 3000),
     }
-  }, [notify])
+  }, [language, notify])
 
   const cleanupCall = useCallback(() => {
     stopRingtone()
@@ -159,9 +154,7 @@ export default function useCallSession({ user, chats, language, notify, refreshC
         updateActiveCall((current) => current?.id === call.id
           ? { ...current, phase: 'failed' }
           : current)
-        notify(language === 'en'
-          ? 'The call could not connect. Check the network and try again.'
-          : 'تعذر توصيل المكالمة. تحقق من الشبكة وحاول مرة أخرى.')
+        notify(uiTextPair('تعذر توصيل المكالمة. تحقق من الشبكة وحاول مرة أخرى.', 'The call could not connect. Check the network and try again.', language))
       }
     }
     return connection
@@ -236,9 +229,9 @@ export default function useCallSession({ user, chats, language, notify, refreshC
       await api.patch(`/api/calls/${call.id}`, { status, durationSeconds })
       refreshCalls()
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
-  }, [cleanupCall, notify, refreshCalls])
+  }, [cleanupCall, language, notify, refreshCalls])
 
   const acceptCall = useCallback(async () => {
     const call = incomingCallRef.current
@@ -274,7 +267,7 @@ export default function useCallSession({ user, chats, language, notify, refreshC
       try {
         await api.patch(`/api/calls/${call.id}`, { status: 'declined' })
       } catch (patchError) {
-        notify(errorText(patchError))
+        notify(uiText(errorText(patchError), language))
       }
       notify(mediaErrorText(error, language))
     }
@@ -287,15 +280,13 @@ export default function useCallSession({ user, chats, language, notify, refreshC
 
   const startCall = useCallback(async (chat, type) => {
     if (activeCallRef.current || incomingCallRef.current) {
-      notify(language === 'en' ? 'You are already in a call.' : 'لديك مكالمة نشطة بالفعل.')
+      notify(uiTextPair('لديك مكالمة نشطة بالفعل.', 'You are already in a call.', language))
       return
     }
     const resolvedChat = chats.find((entry) => String(entry.id) === String(chat.id)) || chat
     const chatType = resolvedChat.type || resolvedChat.chatType
     if (chatType !== 'direct') {
-      notify(language === 'en'
-        ? 'Voice and video calls are currently available in one-to-one chats only.'
-        : 'المكالمات الصوتية والمرئية متاحة حاليًا في المحادثات الفردية فقط.')
+      notify(uiTextPair('المكالمات الصوتية والمرئية متاحة حاليًا في المحادثات الفردية فقط.', 'Voice and video calls are currently available in one-to-one chats only.', language))
       return
     }
     let stream
@@ -330,7 +321,7 @@ export default function useCallSession({ user, chats, language, notify, refreshC
         try {
           await api.patch(`/api/calls/${createdCall.id}`, { status: 'cancelled' })
         } catch (patchError) {
-          notify(errorText(patchError))
+          notify(uiText(errorText(patchError), language))
         }
       }
       cleanupCall()
@@ -345,7 +336,7 @@ export default function useCallSession({ user, chats, language, notify, refreshC
     refreshCalls()
     if (activeCallRef.current || incomingCallRef.current) {
       api.patch(`/api/calls/${payload.id}`, { status: 'declined' })
-        .catch((error) => notify(errorText(error)))
+        .catch((error) => notify(uiText(errorText(error), language)))
       return
     }
     updateIncomingCall({
@@ -354,8 +345,8 @@ export default function useCallSession({ user, chats, language, notify, refreshC
       phase: 'ringing',
       chatName: payload.callerName,
     })
-    startRingtone().catch((error) => notify(errorText(error)))
-  }, [notify, refreshCalls, startRingtone, updateIncomingCall])
+    startRingtone().catch((error) => notify(uiText(errorText(error), language)))
+  }, [language, notify, refreshCalls, startRingtone, updateIncomingCall])
 
   const handleCallUpdated = useCallback((update) => {
     const call = activeCallRef.current || incomingCallRef.current
@@ -374,9 +365,9 @@ export default function useCallSession({ user, chats, language, notify, refreshC
       cleanupCall()
       refreshCalls()
       if (update.status === 'missed' || update.status === 'declined') {
-        notify(language === 'en'
-          ? (update.status === 'missed' ? 'No answer.' : 'The call was declined.')
-          : (update.status === 'missed' ? 'لم يتم الرد على المكالمة.' : 'تم رفض المكالمة.'))
+        notify(update.status === 'missed'
+          ? uiTextPair('لم يتم الرد على المكالمة.', 'No answer.', language)
+          : uiTextPair('تم رفض المكالمة.', 'The call was declined.', language))
       }
       return
     }

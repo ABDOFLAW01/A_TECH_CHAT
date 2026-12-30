@@ -21,6 +21,23 @@ async function authMiddleware(req, res, next) {
     if (!req.currentUser || !req.currentUser.is_active) {
       return res.status(401).json({ error: 'الحساب غير متاح' });
     }
+    if (req.currentUser.account_status === 'suspended_attendance') {
+      return res.status(403).json({ error: 'الحساب مجمد بسبب الغياب؛ راجع الأستاذ أو الإدارة للاعتراض' });
+    }
+    if (req.currentUser.account_type === 'teacher' &&
+        req.currentUser.teacher_approval_status === 'approved' &&
+        req.currentUser.role === 'user') {
+      await run(
+        `UPDATE users SET role='teacher' WHERE id=? AND account_type='teacher'
+         AND teacher_approval_status='approved' AND role='user'`,
+        [req.userId],
+      );
+      req.currentUser.role = 'teacher';
+    }
+    if (req.currentUser.account_type === 'teacher' &&
+        req.currentUser.teacher_approval_status !== 'approved') {
+      return res.status(403).json({ error: 'حساب المعلم ينتظر موافقة الإدارة' });
+    }
     next();
   } catch (_error) {
     res.status(401).json({ error: 'التوكن غير صالح أو منتهي' });
@@ -48,6 +65,13 @@ async function writeAdminLog(actor, action, target, details = '') {
 const otpRequestLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 3,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'حاول مجددًا بعد 15 دقيقة' },
+});
+const whatsappOtpRequestLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message: { error: 'حاول مجددًا بعد 15 دقيقة' },
@@ -80,6 +104,7 @@ module.exports = {
   adminMiddleware,
   writeAdminLog,
   otpRequestLimiter,
+  whatsappOtpRequestLimiter,
   otpVerifyLimiter,
   loginLimiter,
   registerLimiter,

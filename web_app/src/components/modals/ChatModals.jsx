@@ -1,13 +1,13 @@
 import { MapPin } from 'lucide-react'
 import Avatar from '../common/Avatar'
 import Modal from '../common/Modal'
-import { ROLE_CHOICES, uiText } from '../../constants/i18n'
+import { ROLE_CHOICES, uiText, textDirection } from '../../constants/i18n'
 import { formatTime, resolveAssetUrl } from '../../utils/chat'
 
 export function ChatInfoModal({ details, userId, language, onClose, onPreview }) {
   const contact = details.members.find((member) => Number(member.id) !== Number(userId)) || details.members[0]
   return (
-    <Modal title={uiText(details.chat.type === 'group' ? 'معلومات المجموعة' : 'معلومات جهة الاتصال', language)} dir={language === 'en' ? 'ltr' : 'rtl'} onClose={onClose}>
+    <Modal title={uiText(details.chat.type === 'group' ? 'معلومات المجموعة' : 'معلومات جهة الاتصال', language)} dir={textDirection(language)} onClose={onClose}>
       {details.chat.type !== 'group' && (
         <button type="button" className="chat-info-cover" onClick={() => contact?.coverUrl && onPreview(contact.coverUrl)}>
           {contact?.coverUrl && <img src={resolveAssetUrl(contact.coverUrl)} alt="" />}
@@ -40,10 +40,10 @@ export function ChatInfoModal({ details, userId, language, onClose, onPreview })
 
 export function MessageInfoModal({ message, language, onClose }) {
   return (
-    <Modal title={uiText('معلومات الرسالة', language)} dir={language === 'en' ? 'ltr' : 'rtl'} onClose={onClose}>
+    <Modal title={uiText('معلومات الرسالة', language)} dir={textDirection(language)} onClose={onClose}>
       <div className="message-info">
         <p><strong>{uiText('المرسل:', language)}</strong> {message.sender_name}</p>
-        <p><strong>{uiText('وقت الإرسال:', language)}</strong> {new Date(message.created_at).toLocaleString(language === 'en' ? 'en-US' : 'ar-EG')}</p>
+        <p><strong>{uiText('وقت الإرسال:', language)}</strong> {new Date(message.created_at).toLocaleString(language)}</p>
         <p><strong>{uiText('حالة القراءة:', language)}</strong> {uiText(message.status === 'seen' ? 'تمت القراءة' : message.status === 'delivered' ? 'تم التسليم' : 'تم الإرسال', language)}</p>
       </div>
     </Modal>

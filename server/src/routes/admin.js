@@ -9,6 +9,7 @@ const {
   otpRequestLimiter,
 } = require('../middleware');
 const { FOUNDER_EMAIL, roleLevel, canAssignRole } = require('../roles');
+const { provisionTeacherCommunities } = require('../education');
 const {
   activeStatus, canManageTarget, decorateMessage, now, publicUser, safeUnlinkUpload,
   signUploadUrl,
@@ -98,6 +99,22 @@ function createAdminRouter({ connectedUserDisconnect, io }) {
       await run('DELETE FROM user_warnings WHERE issued_by=? OR target_user_id=?', [targetId, targetId]);
       await run('DELETE FROM announcements WHERE created_by=?', [targetId]);
       await run('DELETE FROM community_events WHERE created_by=?', [targetId]);
+      await run(
+        'UPDATE attendance_records SET marked_by=? WHERE marked_by=?',
+        [actorId, targetId],
+      );
+      await run(
+        `UPDATE absence_escalations
+         SET excused_by=CASE WHEN excused_by=? THEN NULL ELSE excused_by END,
+             reinstated_by=CASE WHEN reinstated_by=? THEN NULL ELSE reinstated_by END
+         WHERE excused_by=? OR reinstated_by=?`,
+        [targetId, targetId, targetId, targetId],
+      );
+      await run('DELETE FROM resources WHERE created_by=?', [targetId]);
+      await run('UPDATE resources SET reviewed_by=NULL WHERE reviewed_by=?', [targetId]);
+      await run('DELETE FROM teacher_posts WHERE teacher_id=?', [targetId]);
+      await run('UPDATE teacher_posts SET reviewed_by=NULL WHERE reviewed_by=?', [targetId]);
+      await run('UPDATE teacher_applications SET reviewed_by=NULL WHERE reviewed_by=?', [targetId]);
       await run('DELETE FROM communities WHERE created_by=?', [targetId]);
       await run('DELETE FROM statuses WHERE user_id=?', [targetId]);
       await run('DELETE FROM otp_codes WHERE contact=(SELECT email FROM users WHERE id=?)', [targetId]);
@@ -137,6 +154,119 @@ function createAdminRouter({ connectedUserDisconnect, io }) {
       chats: chats.count,
       messages: messages.count,
     });
+  });
+
+  router.get('/api/admin/teacher-applications', authMiddleware, requireRank(8), async (_req, res) => {
+    const applications = await all(
+      `SELECT a.id,a.status,a.created_at,a.reviewed_at,a.rejection_reason,
+         u.id AS user_id,u.name,u.email,u.education_stage
+       FROM teacher_applications a JOIN users u ON u.id=a.user_id
+       ORDER BY CASE a.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,
+                a.created_at ASC`,
+    );
+    res.json({ applications });
+  });
+
+  router.post('/api/admin/teacher-applications/:applicationId/review', authMiddleware, requireRank(8), async (req, res) => {
+    const applicationId = Number(req.params.applicationId);
+    const decision = String(req.body.decision || '');
+    const reason = String(req.body.reason || '').trim().slice(0, 500);
+    if (!Number.isSafeInteger(applicationId) || applicationId <= 0 ||
+        !['approved', 'rejected'].includes(decision)) {
+      return res.status(400).json({ error: 'بيانات مراجعة طلب المعلم غير صالحة' });
+    }
+    const application = await get(
+      `SELECT a.*,u.id AS user_id,u.email,u.name,u.role
+       FROM teacher_applications a JOIN users u ON u.id=a.user_id
+       WHERE a.id=?`,
+      [applicationId],
+    );
+    if (!application) return res.status(404).json({ error: 'طلب المعلم غير موجود' });
+    if (application.status !== 'pending') {
+      return res.status(409).json({ error: 'تمت مراجعة هذا الطلب بالفعل' });
+    }
+    const reviewedAt = now();
+    const newRole = decision === 'approved' ? 'teacher' : application.role;
+    await run('BEGIN IMMEDIATE');
+    try {
+      const reviewResult = await run(
+        `UPDATE teacher_applications SET status=?,reviewed_by=?,reviewed_at=?,rejection_reason=?
+         WHERE id=? AND status='pending'`,
+        [decision, req.userId, reviewedAt, reason, applicationId],
+      );
+      if (!reviewResult.changes) {
+        await run('ROLLBACK');
+        return res.status(409).json({ error: 'تمت مراجعة هذا الطلب بالفعل' });
+      }
+      await run(
+        `UPDATE users SET teacher_approval_status=?,teacher_approved_by=?,teacher_approved_at=?,
+           teacher_rejection_reason=?,role=? WHERE id=?`,
+        [decision, decision === 'approved' ? req.userId : null,
+          decision === 'approved' ? reviewedAt : null, reason, newRole, application.user_id],
+      );
+      if (decision === 'approved') {
+        await provisionTeacherCommunities(application.user_id);
+      }
+      await run(
+        `INSERT INTO admin_notifications(recipient_id,type,payload,created_at)
+         VALUES(?,'teacher_application_result',?,?)`,
+        [application.user_id, JSON.stringify({ status: decision, reason }), reviewedAt],
+      );
+      await run('COMMIT');
+    } catch (error) {
+      await run('ROLLBACK');
+      throw error;
+    }
+    await writeAdminLog(req.currentUser, `teacher_application_${decision}`, {
+      ...application,
+      id: application.user_id,
+    }, reason);
+    io?.to(String(application.user_id)).emit('admin_notification', {
+      type: 'teacher_application_result',
+      payload: { status: decision, reason },
+      createdAt: reviewedAt,
+    });
+    res.json({ ok: true, status: decision });
+  });
+
+  router.delete('/api/admin/teacher-applications/:applicationId', authMiddleware, requireRank(8), async (req, res) => {
+    const applicationId = Number(req.params.applicationId);
+    if (!Number.isSafeInteger(applicationId) || applicationId <= 0) {
+      return res.status(400).json({ error: 'معرّف الطلب غير صالح' });
+    }
+    const application = await get('SELECT * FROM teacher_applications WHERE id=?', [applicationId]);
+    if (!application) return res.status(404).json({ error: 'طلب المعلم غير موجود' });
+    await run('DELETE FROM teacher_applications WHERE id=?', [applicationId]);
+    await writeAdminLog(req.currentUser, 'teacher_application_deleted', {
+      id: application.user_id,
+    }, `application=${applicationId}`);
+    res.json({ ok: true });
+  });
+
+  router.get('/api/admin/notifications', authMiddleware, requireRank(8), async (req, res) => {
+    const notifications = await all(
+      `SELECT id,type,payload,read_at,created_at FROM admin_notifications
+       WHERE recipient_id=? ORDER BY id DESC LIMIT 50`,
+      [req.userId],
+    );
+    res.json({
+      notifications: notifications.map((notification) => ({
+        ...notification,
+        payload: JSON.parse(notification.payload || '{}'),
+      })),
+    });
+  });
+
+  router.patch('/api/admin/notifications/:notificationId/read', authMiddleware, requireRank(8), async (req, res) => {
+    const notificationId = Number(req.params.notificationId);
+    if (!Number.isSafeInteger(notificationId) || notificationId <= 0) {
+      return res.status(400).json({ error: 'معرّف الإشعار غير صالح' });
+    }
+    await run(
+      'UPDATE admin_notifications SET read_at=? WHERE id=? AND recipient_id=?',
+      [now(), notificationId, req.userId],
+    );
+    res.json({ ok: true });
   });
 
   router.get('/api/admin/chats', authMiddleware, requireRank(2), async (req, res) => {
@@ -377,7 +507,30 @@ function createAdminRouter({ connectedUserDisconnect, io }) {
     if (String(req.body?.confirmEmail || '').trim().toLowerCase() !== target.email.toLowerCase()) {
       return res.status(400).json({ error: 'أدخل البريد الإلكتروني للحساب لتأكيد الحذف النهائي' });
     }
-    await permanentlyDeleteUser(req.currentUser, target);
+    try {
+      await permanentlyDeleteUser(req.currentUser, target);
+    } catch (error) {
+      if (error.code === 'SQLITE_CONSTRAINT_FOREIGNKEY' ||
+          /FOREIGN KEY constraint failed/i.test(String(error.message || ''))) {
+        console.error('Account deletion blocked by a remaining foreign-key reference', {
+          actorId: req.userId,
+          targetId: target.id,
+          sqliteCode: error.code,
+        });
+        return res.status(409).json({
+          error: 'تعذر حذف الحساب بسبب سجلات مرتبطة لم يتم تنظيفها. لم يُحذف الحساب؛ تواصل مع الدعم مع ذكر معرّف الحساب.',
+          userId: target.id,
+        });
+      }
+      console.error('Account deletion failed', {
+        actorId: req.userId,
+        targetId: target.id,
+        error: error.message,
+      });
+      return res.status(500).json({
+        error: 'تعذر إكمال حذف الحساب. لم يُحذف الحساب؛ حاول مرة أخرى أو تواصل مع الدعم.',
+      });
+    }
     res.json({ ok: true });
   });
 

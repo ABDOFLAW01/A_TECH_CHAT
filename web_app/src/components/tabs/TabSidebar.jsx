@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import {
-  CircleDot, Eye, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing,
-  Plus, Trash2, UsersRound, Video, X,
+  BookOpen, Bot, CircleDot, Eye, GraduationCap, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing,
+  Plus, Star, Trash2, UsersRound, Video, X,
 } from 'lucide-react'
 import Avatar from '../common/Avatar'
 import Modal from '../common/Modal'
 import { api } from '../../services/api'
-import { uiText } from '../../constants/i18n'
+import { uiText, uiTextPair, textDirection } from '../../constants/i18n'
 import { chatTitle, errorText, formatDuration, formatTime, resolveAssetUrl } from '../../utils/chat'
 
 const STATUS_COLORS = ['#075e54', '#128c7e', '#1d4ed8', '#6d28d9', '#be123c', '#0f172a']
@@ -55,9 +55,9 @@ export default function TabSidebar({
       setStatusMedia(null)
       setShowStatusModal(false)
       await onRefreshStatuses()
-      onNotify(language === 'en' ? 'Status published for 24h' : 'تم نشر الحالة لمدة 24 ساعة')
+      onNotify(uiTextPair('تم نشر الحالة لمدة 24 ساعة', 'Status published for 24h', language))
     } catch (error) {
-      onNotify(errorText(error))
+      onNotify(uiText(errorText(error), language))
     } finally {
       setBusy(false)
     }
@@ -78,9 +78,9 @@ export default function TabSidebar({
       await api.delete(`/api/statuses/${status.id}`)
       setViewingStatus(null)
       await onRefreshStatuses()
-      onNotify(language === 'en' ? 'Status deleted' : 'تم حذف الحالة')
+      onNotify(uiTextPair('تم حذف الحالة', 'Status deleted', language))
     } catch (error) {
-      onNotify(errorText(error))
+      onNotify(uiText(errorText(error), language))
     }
   }
 
@@ -93,9 +93,9 @@ export default function TabSidebar({
       setCommunityDesc('')
       setShowCommunityModal(false)
       await onRefreshCommunities()
-      onNotify(language === 'en' ? 'Community created' : 'تم إنشاء المجتمع')
+      onNotify(uiTextPair('تم إنشاء المجتمع', 'Community created', language))
     } catch (error) {
-      onNotify(errorText(error))
+      onNotify(uiText(errorText(error), language))
     } finally {
       setBusy(false)
     }
@@ -106,7 +106,7 @@ export default function TabSidebar({
       const { data } = await api.get(`/api/communities/${community.id}`)
       setCommunityDetails({ ...data, isMember: community.isMember, myRole: community.myRole })
     } catch (error) {
-      onNotify(errorText(error))
+      onNotify(uiText(errorText(error), language))
     }
   }
 
@@ -116,9 +116,19 @@ export default function TabSidebar({
       await onRefreshCommunities()
       const { data } = await api.get(`/api/communities/${communityId}`)
       setCommunityDetails({ ...data, isMember: true, myRole: 'member' })
-      onNotify(language === 'en' ? 'Joined community' : 'تم الانضمام للمجتمع')
+      onNotify(uiTextPair('تم الانضمام للمجتمع', 'Joined community', language))
     } catch (error) {
-      onNotify(errorText(error))
+      onNotify(uiText(errorText(error), language))
+    }
+  }
+
+  async function quickJoinTeacherRoom(communityId) {
+    try {
+      await api.post(`/api/communities/${communityId}/join`)
+      await onRefreshCommunities()
+      onNotify(uiTextPair('تم الانضمام لغرفة المدرس؛ ستجدها أيضًا في صفحة الأستاذ.', 'Joined the teacher room; it is also available on the Teacher page.', language))
+    } catch (error) {
+      onNotify(uiText(errorText(error), language))
     }
   }
 
@@ -133,9 +143,9 @@ export default function TabSidebar({
       const { data } = await api.get(`/api/communities/${communityDetails.community.id}`)
       setCommunityDetails((prev) => ({ ...prev, ...data }))
       onRefreshCommunities()
-      onNotify(language === 'en' ? 'Group added to community' : 'تمت إضافة المجموعة للمجتمع')
+      onNotify(uiTextPair('تمت إضافة المجموعة للمجتمع', 'Group added to community', language))
     } catch (error) {
-      onNotify(errorText(error))
+      onNotify(uiText(errorText(error), language))
     }
   }
 
@@ -143,6 +153,10 @@ export default function TabSidebar({
     updates: { title: 'الحالة', copy: 'شارك لحظاتك مع جهات اتصالك.', icon: CircleDot, action: 'إضافة حالة' },
     communities: { title: 'المجتمعات', copy: 'اجمع مجموعاتك في مكان واحد.', icon: UsersRound, action: 'مجتمع جديد' },
     calls: { title: 'المكالمات', copy: 'ابقَ على تواصل صوتيًا ومرئيًا.', icon: Phone, action: 'مكالمة جديدة' },
+    library: { title: 'مكتبة المصادر', copy: 'مصادر مرتبة حسب مرحلتك ومادتك.', icon: BookOpen },
+    teachers: { title: 'أفضل المدرسين', copy: 'اكتشف المدرسين حسب المادة والمرحلة والمسار.', icon: Star },
+    'teacher-space': { title: 'الأستاذ', copy: 'نصائح ومحاضرات بإشراف الإدارة.', icon: GraduationCap },
+    tutor: { title: 'المعلم الذكي', copy: 'تعلّم من مصادر مرحلتك المعتمدة.', icon: Bot },
   }[tab]
   const HeaderIcon = headerConfig.icon
 
@@ -156,7 +170,7 @@ export default function TabSidebar({
         </div>
       </div>
 
-      <button
+      {headerConfig.action && <button
         type="button"
         className="primary-button tab-primary-action"
         onClick={() => {
@@ -166,27 +180,27 @@ export default function TabSidebar({
         }}
       >
         <Plus size={16} /> {uiText(headerConfig.action, language)}
-      </button>
+      </button>}
 
       {tab === 'updates' && (
         <div className="community-feed">
-          <div className="feed-section-title">{language === 'en' ? 'Recent statuses (24h)' : 'الحالات الحديثة (24 ساعة)'}</div>
+          <div className="feed-section-title">{uiTextPair('الحالات الحديثة (24 ساعة)', 'Recent statuses (24h)', language)}</div>
           {statuses.map((status) => (
             <button type="button" className="status-row" key={status.id} onClick={() => openStatus(status)}>
               <div className={`status-ring ${status.viewedByMe ? 'viewed' : ''}`}>
                 <Avatar name={status.userName} avatarUrl={status.userAvatarUrl} small />
               </div>
               <div className="status-row-copy">
-                <strong>{status.userName}{status.userId === user.id ? (language === 'en' ? ' (You)' : ' (أنت)') : ''}</strong>
-                <small>{status.text || (status.mediaType?.startsWith('video/') ? (language === 'en' ? 'Video status' : 'حالة فيديو') : (language === 'en' ? 'Photo status' : 'حالة صورة'))} · {formatTime(status.createdAt, language)}</small>
+                <strong>{status.userName}{status.userId === user.id ? (uiTextPair(' (أنت)', ' (You)', language)) : ''}</strong>
+                <small>{status.text || (status.mediaType?.startsWith('video/') ? (uiTextPair('حالة فيديو', 'Video status', language)) : (uiTextPair('حالة صورة', 'Photo status', language)))} · {formatTime(status.createdAt, language)}</small>
               </div>
               <span className="status-views-pill"><Eye size={12} /> {status.viewsCount}</span>
             </button>
           ))}
           {statuses.length === 0 && (
-            <p className="modal-hint">{language === 'en' ? 'No active statuses yet.' : 'لا توجد حالات نشطة حالياً.'}</p>
+            <p className="modal-hint">{uiTextPair('لا توجد حالات نشطة حالياً.', 'No active statuses yet.', language)}</p>
           )}
-          <div className="feed-section-title">{language === 'en' ? 'Announcements' : 'الإعلانات العامة'}</div>
+          <div className="feed-section-title">{uiTextPair('الإعلانات العامة', 'Announcements', language)}</div>
           {announcements.map((item) => (
             <article className="feed-card" key={item.id}>
               <strong>{item.title}</strong>
@@ -195,41 +209,48 @@ export default function TabSidebar({
             </article>
           ))}
           {announcements.length === 0 && (
-            <p className="modal-hint">{language === 'en' ? 'No new announcements.' : 'لا توجد إعلانات جديدة.'}</p>
+            <p className="modal-hint">{uiTextPair('لا توجد إعلانات جديدة.', 'No new announcements.', language)}</p>
           )}
         </div>
       )}
 
       {tab === 'communities' && (
         <div className="community-feed">
-          <div className="feed-section-title">{language === 'en' ? 'Communities' : 'المجتمعات المتاحة'}</div>
+          <div className="feed-section-title">{uiTextPair('المجتمعات المتاحة', 'Communities', language)}</div>
           {communities.map((community) => (
-            <button type="button" className="feed-card feed-card-button" key={community.id} onClick={() => openCommunity(community)}>
-              <strong>{community.name}</strong>
-              <p>{community.description || (language === 'en' ? 'Community space' : 'مساحة مجتمعية')}</p>
-              <small>{community.memberCount} {language === 'en' ? 'members' : 'أعضاء'} · {community.chatCount} {language === 'en' ? 'groups' : 'مجموعات'}</small>
-            </button>
+            <article className="feed-card community-feed-card" key={community.id}>
+              <button type="button" className="community-summary-button" onClick={() => openCommunity(community)}>
+                <strong>{community.name}</strong>
+                <p>{community.description || (uiTextPair('مساحة مجتمعية', 'Community space', language))}</p>
+                <small>{community.memberCount} {uiTextPair('أعضاء', 'members', language)} · {community.chatCount} {uiTextPair('مجموعات', 'groups', language)}</small>
+              </button>
+              {community.type === 'teacher_room' && !community.isMember && (
+                <button type="button" className="secondary-button" onClick={() => quickJoinTeacherRoom(community.id)}>
+                  {uiTextPair('انضمام سريع', 'Join room', language)}
+                </button>
+              )}
+            </article>
           ))}
           {communities.length === 0 && (
-            <p className="modal-hint">{language === 'en' ? 'No communities yet. Create the first one!' : 'لا توجد مجتمعات بعد. أنشئ أول مجتمع!'}</p>
+            <p className="modal-hint">{uiTextPair('لا توجد مجتمعات بعد. أنشئ أول مجتمع!', 'No communities yet. Create the first one!', language)}</p>
           )}
-          <div className="feed-section-title">{language === 'en' ? 'Events' : 'الفعاليات'}</div>
+          <div className="feed-section-title">{uiTextPair('الفعاليات', 'Events', language)}</div>
           {events.map((item) => (
             <article className="feed-card" key={item.id}>
               <strong>{item.title}</strong>
-              <p>{item.description || (language === 'en' ? 'Community event' : 'فعالية مجتمعية')}</p>
+              <p>{item.description || (uiTextPair('فعالية مجتمعية', 'Community event', language))}</p>
               <small>{item.author_name} · {item.starts_at ? formatTime(item.starts_at, language) : uiText('دون موعد محدد', language)}</small>
             </article>
           ))}
           <button type="button" className="text-button" onClick={() => onSelectTab('chats')}>
-            {language === 'en' ? 'Back to chats' : 'العودة إلى الدردشات'}
+            {uiTextPair('العودة إلى الدردشات', 'Back to chats', language)}
           </button>
         </div>
       )}
 
       {tab === 'calls' && (
         <div className="community-feed">
-          <div className="feed-section-title">{language === 'en' ? 'Call history' : 'سجل المكالمات'}</div>
+          <div className="feed-section-title">{uiTextPair('سجل المكالمات', 'Call history', language)}</div>
           {calls.map((call) => {
             const missed = call.status === 'missed' || call.status === 'declined'
             const CallDirIcon = missed ? PhoneMissed : call.direction === 'outgoing' ? PhoneOutgoing : PhoneIncoming
@@ -239,7 +260,7 @@ export default function TabSidebar({
                 <div className="status-row-copy">
                   <strong className={missed ? 'call-missed' : ''}>{call.chatName}</strong>
                   <small>
-                    <CallDirIcon size={12} /> {call.type === 'video' ? (language === 'en' ? 'Video' : 'فيديو') : (language === 'en' ? 'Audio' : 'صوتية')} · {formatTime(call.startedAt, language)}
+                    <CallDirIcon size={12} /> {call.type === 'video' ? (uiTextPair('فيديو', 'Video', language)) : (uiTextPair('صوتية', 'Audio', language))} · {formatTime(call.startedAt, language)}
                     {call.durationSeconds > 0 ? ` · ${formatDuration(call.durationSeconds)}` : ''}
                   </small>
                 </div>
@@ -260,20 +281,20 @@ export default function TabSidebar({
             )
           })}
           {calls.length === 0 && (
-            <p className="modal-hint">{language === 'en' ? 'No recent calls' : 'لا توجد مكالمات حديثة'}</p>
+            <p className="modal-hint">{uiTextPair('لا توجد مكالمات حديثة', 'No recent calls', language)}</p>
           )}
         </div>
       )}
 
       {showStatusModal && (
-        <Modal title={uiText('إضافة حالة', language)} dir={language === 'en' ? 'ltr' : 'rtl'} onClose={() => setShowStatusModal(false)}>
+        <Modal title={uiText('إضافة حالة', language)} dir={textDirection(language)} onClose={() => setShowStatusModal(false)}>
           <form className="group-form" onSubmit={publishStatus}>
             <div className="status-preview" style={{ backgroundColor: statusColor }}>
               <textarea
                 maxLength={500}
                 value={statusText}
                 onChange={(event) => setStatusText(event.target.value)}
-                placeholder={language === 'en' ? 'Share an update…' : 'اكتب حالتك…'}
+                placeholder={uiTextPair('اكتب حالتك…', 'Share an update…', language)}
               />
             </div>
             <div className="color-palette">
@@ -317,7 +338,7 @@ export default function TabSidebar({
               )}
             </div>
             <button type="submit" className="primary-button" disabled={busy || (!statusText.trim() && !statusMedia)}>
-              {language === 'en' ? 'Publish status' : 'نشر الحالة'}
+              {uiTextPair('نشر الحالة', 'Publish status', language)}
             </button>
           </form>
         </Modal>
@@ -325,7 +346,7 @@ export default function TabSidebar({
 
       {viewingStatus && (
         <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setViewingStatus(null)}>
-          <section className="status-viewer" style={{ backgroundColor: viewingStatus.backgroundColor }} dir={language === 'en' ? 'ltr' : 'rtl'}>
+          <section className="status-viewer" style={{ backgroundColor: viewingStatus.backgroundColor }} dir={textDirection(language)}>
             <header className="status-viewer-header">
               <Avatar name={viewingStatus.userName} avatarUrl={viewingStatus.userAvatarUrl} small />
               <div>
@@ -351,32 +372,32 @@ export default function TabSidebar({
       )}
 
       {showCommunityModal && (
-        <Modal title={uiText('مجتمع جديد', language)} dir={language === 'en' ? 'ltr' : 'rtl'} onClose={() => setShowCommunityModal(false)}>
+        <Modal title={uiText('مجتمع جديد', language)} dir={textDirection(language)} onClose={() => setShowCommunityModal(false)}>
           <form className="group-form" onSubmit={createCommunity}>
             <label>
-              {language === 'en' ? 'Community name' : 'اسم المجتمع'}
+              {uiTextPair('اسم المجتمع', 'Community name', language)}
               <input required minLength={2} maxLength={80} value={communityName} onChange={(event) => setCommunityName(event.target.value)} />
             </label>
             <label>
-              {language === 'en' ? 'Description' : 'الوصف'}
+              {uiTextPair('الوصف', 'Description', language)}
               <textarea maxLength={500} value={communityDesc} onChange={(event) => setCommunityDesc(event.target.value)} />
             </label>
             <button type="submit" className="primary-button" disabled={busy}>
-              {language === 'en' ? 'Create community' : 'إنشاء المجتمع'}
+              {uiTextPair('إنشاء المجتمع', 'Create community', language)}
             </button>
           </form>
         </Modal>
       )}
 
       {communityDetails && (
-        <Modal title={communityDetails.community.name} dir={language === 'en' ? 'ltr' : 'rtl'} onClose={() => setCommunityDetails(null)}>
-          <p className="modal-hint">{communityDetails.community.description || (language === 'en' ? 'No description.' : 'بدون وصف.')}</p>
+        <Modal title={communityDetails.community.name} dir={textDirection(language)} onClose={() => setCommunityDetails(null)}>
+          <p className="modal-hint">{communityDetails.community.description || (uiTextPair('بدون وصف.', 'No description.', language))}</p>
           {!communityDetails.isMember && (
             <button type="button" className="primary-button" onClick={() => joinCommunity(communityDetails.community.id)}>
-              {language === 'en' ? 'Join community' : 'انضمام للمجتمع'}
+              {uiTextPair('انضمام للمجتمع', 'Join community', language)}
             </button>
           )}
-          <div className="feed-section-title">{language === 'en' ? 'Groups' : 'مجموعات المجتمع'}</div>
+          <div className="feed-section-title">{uiTextPair('مجموعات المجتمع', 'Groups', language)}</div>
           <div className="modal-list">
             {communityDetails.chats.map((chat) => (
               <button
@@ -388,12 +409,12 @@ export default function TabSidebar({
                 <Avatar name={chat.name} group small />
                 <div className="chat-row-copy">
                   <strong>{chat.name}</strong>
-                  <span>{chat.member_count} {language === 'en' ? 'members' : 'أعضاء'}</span>
+                  <span>{chat.member_count} {uiTextPair('أعضاء', 'members', language)}</span>
                 </div>
               </button>
             ))}
             {communityDetails.chats.length === 0 && (
-              <p className="modal-hint">{language === 'en' ? 'No linked groups yet.' : 'لا توجد مجموعات مضافة بعد.'}</p>
+              <p className="modal-hint">{uiTextPair('لا توجد مجموعات مضافة بعد.', 'No linked groups yet.', language)}</p>
             )}
           </div>
           {communityDetails.myRole === 'admin' && (
@@ -404,7 +425,7 @@ export default function TabSidebar({
                 maxLength={80}
                 value={newGroupInCommunity}
                 onChange={(event) => setNewGroupInCommunity(event.target.value)}
-                placeholder={language === 'en' ? 'New group name…' : 'اسم مجموعة جديدة داخل المجتمع…'}
+                placeholder={uiTextPair('اسم مجموعة جديدة داخل المجتمع…', 'New group name…', language)}
               />
               <button type="submit" className="secondary-button"><Plus size={15} /></button>
             </form>
@@ -413,7 +434,7 @@ export default function TabSidebar({
       )}
 
       {showCallModal && (
-        <Modal title={uiText('مكالمة جديدة', language)} dir={language === 'en' ? 'ltr' : 'rtl'} onClose={() => setShowCallModal(false)}>
+        <Modal title={uiText('مكالمة جديدة', language)} dir={textDirection(language)} onClose={() => setShowCallModal(false)}>
           <div className="modal-list">
             {chats.map((chat) => (
               <div className="status-row call-log-row" key={chat.id}>
@@ -423,7 +444,7 @@ export default function TabSidebar({
                 <button type="button" className="icon-button" onClick={() => { setShowCallModal(false); onStartCall(chat, 'video') }}><Video size={17} /></button>
               </div>
             ))}
-            {chats.length === 0 && <p className="modal-hint">{language === 'en' ? 'Start a chat first to place a call.' : 'ابدأ محادثة أولاً لتتمكن من الاتصال.'}</p>}
+            {chats.length === 0 && <p className="modal-hint">{uiTextPair('ابدأ محادثة أولاً لتتمكن من الاتصال.', 'Start a chat first to place a call.', language)}</p>}
           </div>
         </Modal>
       )}

@@ -1,19 +1,32 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   ArrowUpRight, Bookmark, Forward, MessageCircle, Mic,
   Moon, Paperclip, Plus, Reply, Search, Send,
   Settings, Shield, Smile, Sun, X,
 } from 'lucide-react'
-import { api, connectSocket, setSession, socket } from './services/api'
-import { roleLevel, TABS, uiText } from './constants/i18n'
+import { api, connectSocket, getSessionToken, getSessionUser, setSession, socket } from './services/api'
+import {
+  getUiTranslationRevision,
+  LANGUAGE_CODES,
+  languageLabel,
+  normalizeLanguageCode,
+  roleLevel,
+  subscribeUiTranslations,
+  TABS,
+  textDirection,
+  uiText,
+  uiTextPair,
+} from './constants/i18n'
 import {
   bumpChatPreview, bumpConversationPreview, chatAvatar, chatTitle,
-  dedupeChats, errorText, formatTime, resolveAssetUrl,
+  dedupeChats, errorText, formatTime, resolveAssetUrl, smoothScrollToBottom,
 } from './utils/chat'
+import { uploadFileInChunks } from './utils/uploads'
 import { mergeMessages } from './utils/messages'
 import Avatar from './components/common/Avatar'
 import Modal from './components/common/Modal'
 import AuthScreen from './components/auth/AuthScreen'
+import EducationStageSetup from './components/auth/EducationStageSetup'
 import WelcomePane from './components/chat/WelcomePane'
 import ContextMenu from './components/chat/ContextMenu'
 import ChatHeader from './components/chat/ChatHeader'
@@ -22,23 +35,41 @@ import { ChatInfoModal, MessageInfoModal } from './components/modals/ChatModals'
 import ProfileModal from './components/modals/ProfileModal'
 import AdminModal from './components/modals/AdminModal'
 import TabSidebar from './components/tabs/TabSidebar'
+import LearningHub from './components/learning/LearningHub'
+import HelpChatbot from './components/common/HelpChatbot'
 import CallOverlay from './components/calls/CallOverlay'
 import useCallSession from './hooks/useCallSession'
+import { loadUiTranslations } from './services/translation'
 import './App.css'
 
 function App() {
   const [user, setUser] = useState(() => {
-    try { return JSON.parse(sessionStorage.getItem('chatUser') || 'null') } catch { return null }
+    return getSessionToken() ? getSessionUser() : null
   })
+  const [sessionReady, setSessionReady] = useState(() => (
+    !getSessionToken() || Boolean(getSessionUser())
+  ))
   const currentUserId = user?.id
-  const language = user?.language === 'en' ? 'en' : 'ar'
+  const displayUserId = user?.id ?? user?.userId ?? user?.user_id ?? '—'
+  const language = normalizeLanguageCode(user?.language || localStorage.getItem('chatLanguage') || 'ar')
+  const displayUserName = user?.name || user?.email || uiText('مستخدم', language)
+  const translationRevision = useSyncExternalStore(
+    subscribeUiTranslations,
+    getUiTranslationRevision,
+    getUiTranslationRevision,
+  )
   const [dark, setDark] = useState(() => localStorage.getItem('chatTheme') !== 'light')
+  const [fontSize, setFontSize] = useState(() => {
+    const saved = Number(localStorage.getItem('chatFontSize'))
+    return Number.isFinite(saved) && saved >= 14 && saved <= 20 ? saved : 16
+  })
   const [tab, setTab] = useState('chats')
   const [chats, setChats] = useState([])
   const [selectedChat, setSelectedChat] = useState(null)
   const [messages, setMessages] = useState([])
   const [loadingChats, setLoadingChats] = useState(false)
   const [typing, setTyping] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState(null)
   const [search, setSearch] = useState('')
   const [chatSearch, setChatSearch] = useState('')
   const [chatFilter, setChatFilter] = useState('all')
@@ -76,9 +107,21 @@ function App() {
   const typingTimer = useRef(null)
 
   const notify = useCallback((message) => {
+    const missingTokenMessage =
+      /التوكن مطلوب|(?:auth(?:entication|orization)?\s+)?token(?:\s+is)?\s+required/i
+        .test(String(message))
+    if (getSessionToken() && missingTokenMessage) return
     setToast(message)
     window.setTimeout(() => setToast(''), 2600)
   }, [])
+
+  useEffect(() => {
+    document.documentElement.lang = language
+    document.documentElement.dir = textDirection(language)
+    loadUiTranslations(language).catch((error) => notify(language === 'ar'
+      ? errorText(error)
+      : 'Some interface text could not be translated; showing the English fallback.'))
+  }, [language, notify, translationRevision])
 
   const refreshCommunityContent = useCallback(async () => {
     try {
@@ -89,36 +132,36 @@ function App() {
       setAnnouncements(announcementResponse.data.announcements || [])
       setCommunityEvents(eventResponse.data.events || [])
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
-  }, [notify])
+  }, [language, notify])
 
   const refreshStatuses = useCallback(async () => {
     try {
       const { data } = await api.get('/api/statuses')
       setStatuses(data.statuses || [])
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
-  }, [notify])
+  }, [language, notify])
 
   const refreshCommunities = useCallback(async () => {
     try {
       const { data } = await api.get('/api/communities')
       setCommunities(data.communities || [])
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
-  }, [notify])
+  }, [language, notify])
 
   const refreshCalls = useCallback(async () => {
     try {
       const { data } = await api.get('/api/calls')
       setCalls(data.calls || [])
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
-  }, [notify])
+  }, [language, notify])
 
   const {
     activeCall,
@@ -137,30 +180,50 @@ function App() {
   } = useCallSession({ user, chats, language, notify, refreshCalls })
 
   const refreshChats = useCallback(async () => {
-    if (!sessionStorage.getItem('accessToken')) return
+    if (!getSessionToken()) return
     try {
       const { data } = await api.get('/api/chats')
       setChats(dedupeChats(data.chats))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     } finally {
       setLoadingChats(false)
     }
-  }, [notify])
+  }, [language, notify])
 
   useEffect(() => {
-    const token = sessionStorage.getItem('accessToken')
-    if (!token) return
+    let active = true
+    const token = getSessionToken()
+    if (!token) {
+      setSession('', null)
+      return () => { active = false }
+    }
     connectSocket(token)
     api.get('/api/users/me')
       .then(({ data }) => {
+        if (!active) return
+        if (!data?.user || data.user.id == null) {
+          throw new Error('Current-session endpoint returned no user identity')
+        }
+        setSession(token, data.user)
         setUser(data.user)
         setDark(data.user.theme === 'dark')
+      }).catch((error) => {
+        if (!active) return
+        if (error.response?.status === 401 &&
+            error.response?.data?.error === 'التوكن غير صالح أو منتهي') {
+          setSession('', null)
+          setUser(null)
+        } else {
+          console.warn('[session] Could not refresh /api/users/me; keeping the stored session', {
+            status: error.response?.status,
+            reason: error.response?.data?.error || error.message,
+          })
+        }
+      }).finally(() => {
+        if (active) setSessionReady(true)
       })
-      .catch(() => {
-        setSession('', null)
-        setUser(null)
-      })
+    return () => { active = false }
   }, [])
 
   useEffect(() => {
@@ -216,7 +279,7 @@ function App() {
       activeSocket.off('chat_unread_count', onChatUnreadCount)
       activeSocket.off('online_status', onOnlineStatus)
     }
-  }, [user, selectedChat, refreshChats])
+  }, [user, selectedChat, refreshChats, language])
 
   useEffect(() => {
     if (!user) return undefined
@@ -229,17 +292,17 @@ function App() {
       window.removeEventListener('focus', refreshChats)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
     }
-  }, [user, refreshChats])
+  }, [user, refreshChats, language])
 
   useEffect(() => {
     if (!user) return undefined
     let active = true
     api.get('/api/chats')
       .then(({ data }) => { if (active) setChats(dedupeChats(data.chats)) })
-      .catch((error) => { if (active) notify(errorText(error)) })
+      .catch((error) => { if (active) notify(uiText(errorText(error), language)) })
       .finally(() => { if (active) setLoadingChats(false) })
     return () => { active = false }
-  }, [user, notify])
+  }, [user, notify, language])
 
   useEffect(() => {
     if (!currentUserId) return undefined
@@ -261,9 +324,9 @@ function App() {
         setCalls(callRes.data.calls || [])
         setPlatformBanner(settingsRes.data.settings?.announcement_banner || '')
       })
-      .catch((error) => { if (active) notify(errorText(error)) })
+      .catch((error) => { if (active) notify(uiText(errorText(error), language)) })
     return () => { active = false }
-  }, [currentUserId, notify])
+  }, [currentUserId, notify, language])
 
   useEffect(() => {
     if (!selectedChat) return undefined
@@ -275,7 +338,7 @@ function App() {
       try {
         ({ data } = await api.get(`/api/chats/${chatId}/messages`))
       } catch (error) {
-        if (active) notify(errorText(error))
+        if (active) notify(uiText(errorText(error), language))
         return
       }
       if (!active) return
@@ -293,7 +356,7 @@ function App() {
           ? { ...chat, unread_count: 0, unreadCount: 0 }
           : chat))
       } catch (error) {
-        if (active) notify(errorText(error))
+        if (active) notify(uiText(errorText(error), language))
       }
     }
     const joinConversation = () => {
@@ -361,7 +424,7 @@ function App() {
       activeSocket?.off('message_flag', onFlag)
       activeSocket?.emit('typing', { chatId, isTyping: false })
     }
-  }, [selectedChat, currentUserId, notify])
+  }, [selectedChat, currentUserId, language, notify])
 
   useEffect(() => {
     if (mediaRecorder.current && recordingChatId.current &&
@@ -372,8 +435,11 @@ function App() {
   }, [selectedChat?.id])
 
   useEffect(() => {
-    messagesEnd.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+    const frame = requestAnimationFrame(() => {
+      smoothScrollToBottom(messagesEnd.current?.parentElement)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [messages, selectedChat?.id])
 
   useEffect(() => {
     if (!contextMenu) return undefined
@@ -391,7 +457,7 @@ function App() {
       const { data } = await api.get('/api/users', { params: { search: value } })
       setPeople(data.users || [])
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -411,7 +477,7 @@ function App() {
       })
       await refreshChats()
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -429,7 +495,7 @@ function App() {
       setSelectedChat({ ...data.chat, type: 'group' })
       await refreshChats()
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -449,7 +515,7 @@ function App() {
       refreshChats()
     } catch (error) {
       setDraft(text)
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -465,19 +531,30 @@ function App() {
 
   async function uploadFile(file, text = '', chatId = selectedChat?.id) {
     if (!chatId || !file) return
-    const body = new FormData()
-    body.append('file', file)
-    if (text) body.append('text', text)
-    if (reply) body.append('replyTo', String(reply.id))
+    let uploadId = ''
     try {
-      const { data } = await api.post(`/api/chats/${chatId}/upload`, body)
+      setUploadProgress(0)
+      uploadId = await uploadFileInChunks(file, {
+        purpose: 'chat',
+        chatId,
+        onUploadId: (id) => { uploadId = id },
+        onProgress: setUploadProgress,
+      })
+      const { data } = await api.post(`/api/chats/${chatId}/attachments`, {
+        attachmentId: uploadId,
+        text,
+        replyTo: reply?.id,
+      })
       if (Number(selectedChat?.id) === Number(chatId)) {
         setMessages((current) => mergeMessages(current, [data.message], chatId))
       }
       setReply(null)
       refreshChats()
     } catch (error) {
-      notify(errorText(error))
+      if (uploadId) await api.post(`/api/uploads/${uploadId}/abort`).catch(() => {})
+      notify(uiText(errorText(error), language))
+    } finally {
+      setUploadProgress(null)
     }
   }
 
@@ -493,7 +570,7 @@ function App() {
       })
       notify('تم إرسال البلاغ للإدارة')
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -520,7 +597,7 @@ function App() {
         ? { ...item, reactions }
         : item))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -532,7 +609,7 @@ function App() {
         : item))
       notify(data.active ? (flag === 'pin' ? 'تم تثبيت الرسالة' : 'تم تمييز الرسالة بنجمة') : 'تمت إزالة التمييز')
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -541,7 +618,7 @@ function App() {
       const { data } = await api.get(`/api/chats/${chat.id}/info`)
       setChatDetails(data)
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -552,7 +629,7 @@ function App() {
       await refreshChats()
       notify(data.favorite ? 'أضيفت إلى المفضلة' : 'أزيلت من المفضلة')
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -565,7 +642,7 @@ function App() {
       await refreshChats()
       notify('تم تحديث سمة المحادثة')
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -577,7 +654,7 @@ function App() {
       await refreshChats()
       notify('تم مسح المحادثة من قائمتك')
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -591,7 +668,7 @@ function App() {
       await refreshChats()
       notify('تمت إزالة المحادثة من قائمتك')
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -606,7 +683,7 @@ function App() {
       }
       await refreshChats()
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -641,7 +718,7 @@ function App() {
       await refreshChats()
       notify(uiText('تم حذف الرسالة من المحادثة', language))
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
@@ -728,31 +805,58 @@ function App() {
     setDark(theme === 'dark')
     localStorage.setItem('chatTheme', theme)
     api.patch('/api/users/me', { theme })
-      .then(({ data }) => setUser(data.user))
-      .catch((error) => notify(errorText(error)))
+      .then(({ data }) => {
+        setSession(getSessionToken(), data.user)
+        setUser(data.user)
+      })
+      .catch((error) => notify(uiText(errorText(error), language)))
   }
 
-  async function changeLanguage() {
-    const nextLanguage = language === 'en' ? 'ar' : 'en'
+  async function changeLanguage(nextLanguage) {
+    const selectedLanguage = normalizeLanguageCode(nextLanguage)
     try {
-      const { data } = await api.patch('/api/users/me', { language: nextLanguage })
-      setSession(sessionStorage.getItem('accessToken'), data.user)
+      const { data } = await api.patch('/api/users/me', { language: selectedLanguage })
+      setSession(getSessionToken(), data.user)
       setUser(data.user)
+      localStorage.setItem('chatLanguage', selectedLanguage)
     } catch (error) {
-      notify(errorText(error))
+      notify(uiText(errorText(error), language))
     }
   }
 
-  if (!user) {
-    return (
-      <AuthScreen
-        dark={dark}
-        onAuthenticated={(authenticatedUser) => {
-          setUser(authenticatedUser)
-          setDark(authenticatedUser.theme === 'dark')
-        }}
-      />
+  function onAuthenticated(authenticatedUser) {
+    const selectedLanguage = normalizeLanguageCode(
+      localStorage.getItem('chatLanguage') || authenticatedUser.language || 'ar',
     )
+    const userWithLanguage = { ...authenticatedUser, language: selectedLanguage }
+    setSession(getSessionToken(), userWithLanguage)
+    setUser(userWithLanguage)
+    const authenticatedDark = authenticatedUser.theme === 'dark'
+    setDark(authenticatedDark)
+    localStorage.setItem('chatTheme', authenticatedDark ? 'dark' : 'light')
+    localStorage.setItem('chatLanguage', selectedLanguage)
+    if (authenticatedUser.language !== selectedLanguage) {
+      api.patch('/api/users/me', { language: selectedLanguage })
+        .then(({ data }) => {
+          setSession(getSessionToken(), data.user)
+          setUser(data.user)
+        })
+        .catch((error) => notify(uiText(errorText(error), language)))
+    }
+  }
+
+  if (!sessionReady) {
+    return (
+      <main className={`auth-page ${dark ? 'dark' : 'light'}`} dir={textDirection(language)}>
+        <div className="auth-card" role="status">
+          {uiText('جارٍ استعادة جلستك…', language)}
+        </div>
+      </main>
+    )
+  }
+
+  if (!user) {
+    return <AuthScreen onAuthenticated={onAuthenticated} />
   }
 
   const activeTab = TABS.find((item) => item.id === tab)
@@ -774,24 +878,32 @@ function App() {
     !messageSearch || `${message.text || ''} ${message.file_name || ''}`.toLowerCase().includes(messageSearch.toLowerCase()),
   )
 
+  if (user?.accountType === 'student' && roleLevel(user.role) < 3 && !user.educationStage) {
+    return <EducationStageSetup language={language} onComplete={setUser} />
+  }
+
   return (
-    <div className={`app-shell ${dark ? 'dark' : ''}`} dir={language === 'en' ? 'ltr' : 'rtl'} style={{ '--user-accent': user.accentColor || '#128c7e' }}>
+    <div className={`app-shell ${dark ? 'dark' : ''}`} dir={textDirection(language)} style={{ '--user-accent': user.accentColor || '#7791f4', '--app-zoom': fontSize / 16 }}>
       <header className="top-header">
         <div className="header-brand">
           <img src="/a_tech_chat_logo.png" alt="" />
           <strong>A_TECH_CHAT</strong>
         </div>
         <div className="header-profile">
-          <Avatar name={user.name} avatarUrl={user.avatarUrl} small online onPreview={setLightbox} />
+          <Avatar name={displayUserName} avatarUrl={user.avatarUrl || user.photoUrl || user.photo_url || user.avatar_url} small online onPreview={setLightbox} />
           <button type="button" className="header-profile-copy" onClick={() => setShowSettings(true)} title={uiText('الملف الشخصي', language)}>
-            <strong>{user.name}</strong>
-            <small>{uiText(user.roleLabel || 'عضو', language)} · ID {user.id}</small>
+            <strong>{displayUserName}</strong>
+            <small>{uiText(user.roleLabel || 'عضو', language)} · ID {displayUserId}</small>
           </button>
         </div>
         <div className="header-actions">
-          <button type="button" className="icon-button language-toggle" title={uiText('تغيير اللغة', language)} onClick={changeLanguage}>
-            {language === 'en' ? 'العربية' : 'English'}
-          </button>
+          <label className="language-toggle" title={uiText('تغيير اللغة', language)}>
+            <span className="sr-only">{uiText('تغيير اللغة', language)}</span>
+            <select aria-label={uiText('تغيير اللغة', language)} value={language} onChange={(event) => changeLanguage(event.target.value)}>
+              {(LANGUAGE_CODES.includes(language) ? LANGUAGE_CODES : [...LANGUAGE_CODES, language])
+                .map((code) => <option key={code} value={code}>{languageLabel(code)}</option>)}
+            </select>
+          </label>
           <button type="button" className="icon-button" title={uiText(dark ? 'الوضع الفاتح' : 'الوضع الداكن', language)} onClick={activateTheme}>
             {dark ? <Sun /> : <Moon />}
           </button>
@@ -802,7 +914,7 @@ function App() {
       </header>
 
       {platformBanner && <div className="platform-banner">{platformBanner}</div>}
-      <main className={`messenger ${selectedChat ? 'chat-open' : ''}`}>
+      <main className={`messenger ${selectedChat ? 'chat-open' : ''} ${['library', 'teachers', 'teacher-space', 'tutor'].includes(tab) ? 'learning-open' : ''}`}>
         <nav className="navigation-rail" aria-label={uiText('التنقل الرئيسي', language)}>
           {TABS.map(({ id, label, icon: Icon }) => (
             <button
@@ -825,8 +937,8 @@ function App() {
           <button type="button" className="rail-button" title={uiText('الإعدادات', language)} onClick={() => setShowSettings(true)}>
             <Settings size={20} />
           </button>
-          <button type="button" className="rail-profile" title={`${user.name} · ID ${user.id}`} onClick={() => setShowSettings(true)}>
-            <Avatar name={user.name} avatarUrl={user.avatarUrl} onPreview={setLightbox} />
+          <button type="button" className="rail-profile" title={`${displayUserName} · ID ${displayUserId}`} onClick={() => setShowSettings(true)}>
+            <Avatar name={displayUserName} avatarUrl={user.avatarUrl || user.photoUrl || user.photo_url || user.avatar_url} onPreview={setLightbox} />
           </button>
           <button type="button" className="rail-logout" title={uiText('تسجيل الخروج', language)} onClick={logout}>
             <ArrowUpRight size={17} />
@@ -958,9 +1070,16 @@ function App() {
                 }}
               />
 
+              {uploadProgress !== null && (
+                <div className="chat-upload-progress" role="status">
+                  <span>{uiTextPair('جارٍ رفع المرفق', 'Uploading attachment', language)} · {uploadProgress}%</span>
+                  <progress max="100" value={uploadProgress} aria-label={uiText('تقدم رفع الملف', language)} />
+                </div>
+              )}
+
               {reply && (
                 <div className="reply-bar">
-                  <div><Reply size={17} /><span><b>{language === 'en' ? 'Replying to' : 'الرد على'}</b><small>{reply.text || reply.file_name || uiText('ملف', language)}</small></span></div>
+                  <div><Reply size={17} /><span><b>{uiTextPair('الرد على', 'Replying to', language)}</b><small>{reply.text || reply.file_name || uiText('ملف', language)}</small></span></div>
                   <button type="button" className="icon-button" onClick={() => setReply(null)}><X size={18} /></button>
                 </div>
               )}
@@ -985,11 +1104,26 @@ function App() {
                 </div>
               )}
             </>
+          ) : ['library', 'teachers', 'teacher-space', 'tutor'].includes(tab) ? (
+            <LearningHub
+              tab={tab}
+              user={user}
+              language={language}
+              notify={notify}
+              onAskTeacher={startDirectChat}
+              onOpenRoom={() => {
+                setSelectedChat(null)
+                setTab('teacher-space')
+                refreshCommunities()
+              }}
+            />
           ) : (
             <WelcomePane onNewChat={() => setShowNewChat(true)} language={language} />
           )}
         </section>
       </main>
+
+      {!(tab === 'chats' && selectedChat) && <HelpChatbot language={language} />}
 
       <ContextMenu
         contextMenu={contextMenu}
@@ -1017,14 +1151,14 @@ function App() {
       {messageDetails && <MessageInfoModal message={messageDetails} language={language} onClose={() => setMessageDetails(null)} />}
 
       {forwardingMessage && (
-        <Modal title={uiText('إعادة توجيه', language)} dir={language === 'en' ? 'ltr' : 'rtl'} onClose={() => setForwardingMessage(null)}>
+        <Modal title={uiText('إعادة توجيه', language)} dir={textDirection(language)} onClose={() => setForwardingMessage(null)}>
           <div className="modal-list">
             {chats.filter((chat) => Number(chat.id) !== Number(selectedChat?.id)).map((chat) => (
               <button type="button" className="chat-row" key={chat.id} onClick={() => forwardMessage(forwardingMessage, chat.id)}>
                 <Avatar name={chatTitle(chat, user)} avatarUrl={chatAvatar(chat)} group={chat.type === 'group'} />
                 <div className="chat-row-copy">
                   <strong>{chatTitle(chat, user, language)}</strong>
-                  <span>{language === 'en' ? 'Forward to this chat' : 'إرسال الرسالة إلى هذه الدردشة'}</span>
+                  <span>{uiTextPair('إرسال الرسالة إلى هذه الدردشة', 'Forward to this chat', language)}</span>
                 </div>
                 <Forward size={17} />
               </button>
@@ -1035,7 +1169,7 @@ function App() {
       )}
 
       {showNewChat && (
-        <Modal title={uiText('محادثة جديدة', language)} dir={language === 'en' ? 'ltr' : 'rtl'} onClose={() => { setShowNewChat(false); setPeople([]); setSearch('') }}>
+        <Modal title={uiText('محادثة جديدة', language)} dir={textDirection(language)} onClose={() => { setShowNewChat(false); setPeople([]); setSearch('') }}>
           <div className="search-box modal-search">
             <Search size={17} />
             <input autoFocus value={search} onChange={(event) => searchPeople(event.target.value)} placeholder={uiText('ابحث بالاسم أو البريد', language)} />
@@ -1054,7 +1188,7 @@ function App() {
       )}
 
       {showGroup && (
-        <Modal title={uiText('إنشاء مجموعة', language)} dir={language === 'en' ? 'ltr' : 'rtl'} onClose={() => setShowGroup(false)}>
+        <Modal title={uiText('إنشاء مجموعة', language)} dir={textDirection(language)} onClose={() => setShowGroup(false)}>
           <form className="group-form" onSubmit={createGroup}>
             <label>
               {uiText('اسم المجموعة', language)}
@@ -1078,7 +1212,7 @@ function App() {
                 </label>
               ))}
             </div>
-            <button className="primary-button" type="submit">{language === 'en' ? 'Create group' : 'إنشاء المجموعة'}</button>
+            <button className="primary-button" type="submit">{uiTextPair('إنشاء المجموعة', 'Create group', language)}</button>
           </form>
         </Modal>
       )}
@@ -1087,15 +1221,24 @@ function App() {
         <ProfileModal
           user={user}
           dark={dark}
+          fontSize={fontSize}
           language={language}
           onPreview={setLightbox}
           onClose={() => setShowSettings(false)}
           onSaved={(updated) => {
-            setSession(sessionStorage.getItem('accessToken'), updated)
+            setSession(getSessionToken(), updated)
             setUser(updated)
             setDark(updated.theme === 'dark')
             setShowSettings(false)
             notify(uiText('تم حفظ تخصيص حسابك', language))
+          }}
+          onUserUpdated={(updated) => {
+            setSession(getSessionToken(), updated)
+            setUser(updated)
+          }}
+          onFontSizeChange={(nextFontSize) => {
+            setFontSize(nextFontSize)
+            localStorage.setItem('chatFontSize', String(nextFontSize))
           }}
           notify={notify}
         />

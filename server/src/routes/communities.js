@@ -3,20 +3,43 @@ const { all, get, run } = require('../db');
 const { authMiddleware } = require('../middleware');
 const { roleLevel } = require('../roles');
 const { now, signUploadUrl } = require('../utils');
+const {
+  canAccessChat, canViewAllStages, isApprovedTeacher, provisionTeacherCommunities,
+} = require('../education');
 
 const router = express.Router();
 
 router.get('/api/communities', authMiddleware, async (req, res) => {
+  if (isApprovedTeacher(req.currentUser)) {
+    await provisionTeacherCommunities(req.userId);
+  }
   const rows = await all(
     `SELECT c.*, u.name AS creator_name,
        (SELECT COUNT(*) FROM community_members cm WHERE cm.community_id=c.id) AS member_count,
        (SELECT COUNT(*) FROM community_chats cc WHERE cc.community_id=c.id) AS chat_count,
-       EXISTS(SELECT 1 FROM community_members cm WHERE cm.community_id=c.id AND cm.user_id=?) AS is_member,
-       (SELECT cm.role FROM community_members cm WHERE cm.community_id=c.id AND cm.user_id=?) AS my_role
+       EXISTS(SELECT 1 FROM community_members cm WHERE cm.community_id=c.id
+              AND cm.user_id=? AND cm.status='active') AS is_member,
+       (SELECT cm.role FROM community_members cm WHERE cm.community_id=c.id
+        AND cm.user_id=? AND cm.status='active') AS my_role
      FROM communities c
      JOIN users u ON u.id=c.created_by
+     WHERE (c.visibility!='invite' AND (?=1 OR
+            (c.education_stage=? AND c.education_track=?)))
+        OR EXISTS(SELECT 1 FROM community_members cm
+                  WHERE cm.community_id=c.id AND cm.user_id=? AND cm.status='active')
+        OR c.owner_teacher_id=?
+        OR ?=1
      ORDER BY c.id DESC LIMIT 100`,
-    [req.userId, req.userId],
+    [
+      req.userId,
+      req.userId,
+      canViewAllStages(req.currentUser) ? 1 : 0,
+      req.currentUser.education_stage || '',
+      req.currentUser.education_track || 'general',
+      req.userId,
+      req.userId,
+      roleLevel(req.currentUser.role) >= 3 && !req.currentUser.role_frozen ? 1 : 0,
+    ],
   );
   res.json({
     communities: rows.map((row) => ({
@@ -25,6 +48,12 @@ router.get('/api/communities', authMiddleware, async (req, res) => {
       description: row.description || '',
       avatarUrl: signUploadUrl(row.avatar_url),
       createdBy: row.created_by,
+      stage: row.education_stage,
+      track: row.track,
+      subject: row.subject,
+      visibility: row.visibility,
+      type: row.type,
+      ownerTeacherId: row.owner_teacher_id,
       creatorName: row.creator_name,
       memberCount: Number(row.member_count || 0),
       chatCount: Number(row.chat_count || 0),
@@ -47,8 +76,8 @@ router.post('/api/communities', authMiddleware, async (req, res) => {
   }
   const createdAt = now();
   const result = await run(
-    'INSERT INTO communities(name,description,created_by,created_at) VALUES(?,?,?,?)',
-    [name, description, req.userId, createdAt],
+    'INSERT INTO communities(name,description,education_stage,created_by,created_at) VALUES(?,?,?,?,?)',
+    [name, description, req.currentUser.education_stage || '', req.userId, createdAt],
   );
   await run(
     'INSERT INTO community_members(community_id,user_id,role,joined_at) VALUES(?,?,?,?)',
@@ -87,11 +116,48 @@ router.get('/api/communities/:communityId', authMiddleware, async (req, res) => 
     [communityId],
   );
   if (!community) return res.status(404).json({ error: 'المجتمع غير موجود' });
+  const memberAccess = await get(
+    `SELECT 1 FROM community_members WHERE community_id=? AND user_id=? AND status='active'`,
+    [communityId, req.userId],
+  );
+  const ownerAccess = Number(community.owner_teacher_id) === Number(req.userId);
+  const adminAccess = roleLevel(req.currentUser.role) >= 3 && !req.currentUser.role_frozen;
+  const stageOverride = community.education_stage !== req.currentUser.education_stage ||
+    community.education_track !== (req.currentUser.education_track || 'general');
+  if (adminAccess && (stageOverride || community.visibility === 'invite')) {
+    await run(
+      `INSERT INTO audit_logs(actor_id,action,target_type,target_id,metadata_json,created_at)
+       VALUES(?,?,?,?,?,?)`,
+      [
+        req.userId,
+        req.currentUser.role === 'founder' || req.currentUser.role === 'founder_assistant'
+          ? 'founder_community_access' : 'admin_community_access',
+        'community',
+        communityId,
+        JSON.stringify({
+          stage: community.education_stage,
+          track: community.education_track,
+          visibility: community.visibility,
+        }),
+        now(),
+      ],
+    );
+  }
+  if (community.visibility === 'invite' && !memberAccess && !ownerAccess && !adminAccess) {
+    return res.status(404).json({ error: 'المجتمع غير موجود' });
+  }
+  if (!adminAccess &&
+      stageOverride &&
+      !memberAccess && !ownerAccess) {
+    return res.status(404).json({ error: 'المجتمع غير موجود' });
+  }
 
   const members = await all(
-    `SELECT u.id,u.name,u.avatar_url,u.is_online,cm.role AS community_role,cm.joined_at
+    `SELECT u.id,u.name,u.avatar_url,u.is_online,u.account_type,u.education_stage,u.education_track,
+       u.teacher_approval_status,u.role,cm.role AS community_role,cm.joined_at
      FROM community_members cm JOIN users u ON u.id=cm.user_id
-     WHERE cm.community_id=? ORDER BY cm.role='admin' DESC, cm.joined_at ASC`,
+     WHERE cm.community_id=? AND cm.status='active'
+     ORDER BY cm.role='admin' DESC, cm.joined_at ASC`,
     [communityId],
   );
   const chats = await all(
@@ -101,6 +167,14 @@ router.get('/api/communities/:communityId', authMiddleware, async (req, res) => 
      WHERE cc.community_id=? ORDER BY c.id DESC`,
     [communityId],
   );
+  const visibleMembers = members.filter((member) => canViewAllStages(req.currentUser) ||
+    (member.account_type === 'teacher' && member.teacher_approval_status === 'approved' &&
+      member.role === 'teacher') ||
+    (member.account_type === 'student' &&
+    member.education_stage === req.currentUser.education_stage &&
+    member.education_track === (req.currentUser.education_track || 'general')));
+  const visibleChats = await Promise.all(chats.map(async (chat) =>
+    (await canAccessChat(req.currentUser, chat.id)) ? chat : null));
   res.json({
     community: {
       id: community.id,
@@ -108,10 +182,15 @@ router.get('/api/communities/:communityId', authMiddleware, async (req, res) => 
       description: community.description || '',
       avatarUrl: signUploadUrl(community.avatar_url),
       createdBy: community.created_by,
+      stage: community.education_stage,
+      track: community.track,
+      subject: community.subject,
+      type: community.type,
+      ownerTeacherId: community.owner_teacher_id,
       creatorName: community.creator_name,
       createdAt: community.created_at,
     },
-    members: members.map((member) => ({
+    members: visibleMembers.map((member) => ({
       id: member.id,
       name: member.name,
       avatarUrl: signUploadUrl(member.avatar_url),
@@ -119,16 +198,45 @@ router.get('/api/communities/:communityId', authMiddleware, async (req, res) => 
       role: member.community_role,
       joinedAt: member.joined_at,
     })),
-    chats,
+    chats: visibleChats.filter(Boolean),
   });
+});
+
+router.patch('/api/communities/:communityId', authMiddleware, async (req, res) => {
+  const communityId = Number(req.params.communityId);
+  const community = await get('SELECT * FROM communities WHERE id=?', [communityId]);
+  if (!community) return res.status(404).json({ error: 'المجتمع غير موجود' });
+  const owner = Number(community.owner_teacher_id) === Number(req.userId) &&
+    isApprovedTeacher(req.currentUser);
+  const administrator = roleLevel(req.currentUser.role) >= 3 && !req.currentUser.role_frozen;
+  if (community.type !== 'teacher_room' || (!owner && !administrator)) {
+    return res.status(403).json({ error: 'تعديل غرفة المدرس متاح لمالكها أو الإدارة فقط' });
+  }
+  const name = req.body.name === undefined ? community.name : String(req.body.name).trim();
+  const description = req.body.description === undefined
+    ? community.description : String(req.body.description).trim();
+  if (name.length < 2 || name.length > 80 || description.length > 500) {
+    return res.status(400).json({ error: 'اسم الغرفة يجب أن يكون 2-80 حرفًا والوصف 500 حرف كحد أقصى' });
+  }
+  await run('UPDATE communities SET name=?,description=? WHERE id=?', [
+    name, description, communityId,
+  ]);
+  res.json({ ok: true, community: { id: communityId, name, description } });
 });
 
 router.post('/api/communities/:communityId/join', authMiddleware, async (req, res) => {
   const communityId = Number(req.params.communityId);
-  const community = await get('SELECT id FROM communities WHERE id=?', [communityId]);
+  const community = await get('SELECT id,education_stage FROM communities WHERE id=?', [communityId]);
   if (!community) return res.status(404).json({ error: 'المجتمع غير موجود' });
+  const fullCommunity = await get('SELECT * FROM communities WHERE id=?', [communityId]);
+  if (fullCommunity.visibility === 'invite' || (!canViewAllStages(req.currentUser) &&
+      (community.education_stage !== req.currentUser.education_stage ||
+       fullCommunity.education_track !== (req.currentUser.education_track || 'general')))) {
+    return res.status(404).json({ error: 'المجتمع غير موجود' });
+  }
   await run(
-    'INSERT OR IGNORE INTO community_members(community_id,user_id,role,joined_at) VALUES(?,?,?,?)',
+    `INSERT OR IGNORE INTO community_members(community_id,user_id,role,joined_at,status)
+     VALUES(?,?,?,?,'active')`,
     [communityId, req.userId, 'member', now()],
   );
   res.json({ ok: true });
@@ -148,7 +256,7 @@ router.post('/api/communities/:communityId/chats', authMiddleware, async (req, r
   if (chatId) {
     const chat = await get("SELECT id FROM chats WHERE id=? AND type='group'", [chatId]);
     const isChatMember = await get('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?', [chatId, req.userId]);
-    if (!chat || !isChatMember) {
+    if (!chat || !isChatMember || !(await canAccessChat(req.currentUser, chatId))) {
       return res.status(400).json({ error: 'اختر مجموعة صالحة أنت عضو فيها' });
     }
   } else {

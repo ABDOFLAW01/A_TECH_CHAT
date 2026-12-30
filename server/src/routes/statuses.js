@@ -6,6 +6,7 @@ const sharp = require('sharp');
 const { uploadsDir } = require('../config');
 const { all, get, run } = require('../db');
 const { authMiddleware } = require('../middleware');
+const { canViewAllStages } = require('../education');
 const { upload } = require('../upload');
 const { isValidHexColor, now, safeUnlinkUpload, signUploadUrl } = require('../utils');
 
@@ -39,8 +40,10 @@ router.get('/api/statuses', authMiddleware, async (req, res) => {
      FROM statuses s
      JOIN users u ON u.id=s.user_id
      WHERE s.expires_at > ? AND u.is_active=1
+       AND (?=1 OR (u.account_type='teacher' AND u.teacher_approval_status='approved'
+         AND u.role='teacher') OR (u.account_type='student' AND u.education_stage=?))
      ORDER BY s.id DESC LIMIT 200`,
-    [req.userId, currentTime],
+    [req.userId, currentTime, canViewAllStages(req.currentUser) ? 1 : 0, req.currentUser.education_stage || ''],
   );
   res.json({ statuses: rows.map(decorateStatus) });
 });
@@ -109,6 +112,16 @@ router.post('/api/statuses/:statusId/view', authMiddleware, async (req, res) => 
   const statusId = Number(req.params.statusId);
   const status = await get('SELECT id,user_id FROM statuses WHERE id=? AND expires_at>?', [statusId, now()]);
   if (!status) return res.status(404).json({ error: 'الحالة غير موجودة أو منتهية' });
+  if (status.user_id !== req.userId) {
+    const owner = await get('SELECT * FROM users WHERE id=?', [status.user_id]);
+    if (!canViewAllStages(req.currentUser) &&
+        !(owner?.account_type === 'teacher' && owner.teacher_approval_status === 'approved' &&
+          owner.role === 'teacher') &&
+        !(owner?.account_type === 'student' &&
+          owner.education_stage === req.currentUser.education_stage)) {
+      return res.status(404).json({ error: 'الحالة غير موجودة أو غير متاحة لمرحلتك' });
+    }
+  }
   if (status.user_id !== req.userId) {
     await run(
       'INSERT OR IGNORE INTO status_views(status_id,viewer_id,viewed_at) VALUES(?,?,?)',

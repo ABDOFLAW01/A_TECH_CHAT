@@ -54,11 +54,13 @@ export function formatRelativeTime(timestamp, language = 'ar') {
   // If today
   if (isSameDay(date, now)) {
     if (diffMinutes < 1) {
-      return language === 'ar' ? 'الآن' : 'Now'
+      return language === 'ar'
+        ? 'الآن'
+        : new Intl.RelativeTimeFormat(language, { numeric: 'auto' }).format(0, 'second')
     } else if (diffMinutes < 60) {
       return language === 'ar' 
         ? `منذ ${diffMinutes} ${diffMinutes === 1 ? 'دقيقة' : 'دقائق'}`
-        : `${diffMinutes}m ago`
+        : new Intl.RelativeTimeFormat(language, { numeric: 'auto' }).format(-diffMinutes, 'minute')
     } else {
       // Show time (e.g., "5:30 PM" or "17:30")
       return formatTime(date, language)
@@ -67,7 +69,9 @@ export function formatRelativeTime(timestamp, language = 'ar') {
 
   // If yesterday
   if (isYesterday(date)) {
-    return language === 'ar' ? 'أمس' : 'Yesterday'
+    return language === 'ar'
+      ? 'أمس'
+      : new Intl.RelativeTimeFormat(language, { numeric: 'auto' }).format(-1, 'day')
   }
 
   // If this week (within last 7 days)
@@ -88,60 +92,35 @@ export function formatRelativeTime(timestamp, language = 'ar') {
  * Format time (HH:MM AM/PM or 24-hour)
  */
 function formatTime(date, language = 'ar') {
-  const hours = date.getHours()
-  const minutes = date.getMinutes()
-
-  if (language === 'ar') {
-    // 24-hour format for Arabic
-    return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`
-  } else {
-    // 12-hour format with AM/PM for English
-    const period = hours >= 12 ? 'PM' : 'AM'
-    const displayHours = hours % 12 || 12
-    return `${displayHours}:${minutes.toString().padStart(2, '0')} ${period}`
-  }
+  return new Intl.DateTimeFormat(language, {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
 }
 
 /**
  * Format day name
  */
 function formatDayName(date, language = 'ar') {
-  const dayNames = {
-    ar: ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'],
-    en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-  }
-  
-  const dayIndex = date.getDay()
-  return dayNames[language]?.[dayIndex] || dayNames.en[dayIndex]
+  return new Intl.DateTimeFormat(language, { weekday: 'long' }).format(date)
 }
 
 /**
  * Format short date (MM/DD)
  */
 function formatShortDate(date, language = 'ar') {
-  const month = date.getMonth() + 1
-  const day = date.getDate()
-
-  if (language === 'ar') {
-    return `${day}/${month}`
-  } else {
-    return `${month}/${day}`
-  }
+  return new Intl.DateTimeFormat(language, { month: 'numeric', day: 'numeric' }).format(date)
 }
 
 /**
  * Format full date (MM/DD/YYYY)
  */
 function formatFullDate(date, language = 'ar') {
-  const year = date.getFullYear()
-  const month = date.getMonth() + 1
-  const day = date.getDate()
-
-  if (language === 'ar') {
-    return `${day}/${month}/${year}`
-  } else {
-    return `${month}/${day}/${year}`
-  }
+  return new Intl.DateTimeFormat(language, {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+  }).format(date)
 }
 
 /**

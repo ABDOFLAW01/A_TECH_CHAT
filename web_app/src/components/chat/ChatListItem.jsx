@@ -22,6 +22,7 @@
 import React from 'react'
 import Avatar from '../common/Avatar'
 import { formatRelativeTime } from '../../utils/timeFormatting'
+import { uiTextPair } from '../../constants/i18n'
 import './ChatListItem.css'
 
 export default function ChatListItem({
@@ -96,7 +97,7 @@ export default function ChatListItem({
         {/* Bottom Row: Last Message and Unread Badge */}
         <div className="chat-list-item__footer">
           <div className="chat-list-item__message">
-            {truncatedMessage || (language === 'ar' ? 'لا توجد رسائل' : 'No messages')}
+            {truncatedMessage || uiTextPair('لا توجد رسائل', 'No messages', language)}
           </div>
           {hasUnread && (
             <div className="chat-list-item__badge">
